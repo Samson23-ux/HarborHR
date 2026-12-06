@@ -5,8 +5,8 @@ from celery.exceptions import Reject
 from resend.exceptions import ResendError
 
 from app.api.models.email import Email
-from app.core.enum import EmailStatus
 from app.core.config import get_settings
+from app.core.enum import EmailStatus
 from app.core.exceptions import MaxRetriesError
 from app.worker import BaseTaskWithFailure, celery_app
 lazy from app.worker import get_email_service
