@@ -36,6 +36,7 @@ from app.core.exceptions import (
     ServerError,
 )
 from app.core.security import Security
+from app.email_texts import invite_message
 
 SETTINGS = get_settings()
 INVITE_EMAIL_SUBJECT = "You've been invited to join HarborHR"
@@ -82,10 +83,14 @@ class InviteService:
         self,
         email_subject: str,
         recipient_email: str,
+        token: str,
+        employee_name: str,
     ):
         payload: dict = {
             "email_subject": email_subject,
-            "email_message": "",  # TODO: add email body function for invites
+            "email_message": invite_message(
+                token, employee_name, SETTINGS.INVITE_EXPIRY
+            ),
             "recipient_email": recipient_email,
         }
 
@@ -220,7 +225,9 @@ class InviteService:
 
             await self._invite_repo.commit()
 
-            await self._send_email(INVITE_EMAIL_SUBJECT, employee.email)
+            await self._send_email(
+                INVITE_EMAIL_SUBJECT, employee.email, token, employee.first_name
+            )
             return InviteResponse.model_validate(invite)
         except InviteExistsError, NotFoundError:
             raise
