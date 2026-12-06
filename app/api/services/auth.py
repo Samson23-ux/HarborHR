@@ -20,7 +20,6 @@ from app.api.schemas.auth import (
     ResendOtp,
     TokenData,
 )
-from app.api.schemas.email import EmailInDB
 from app.api.schemas.organization import OrganizationInDB
 from app.api.schemas.user import (
     UserInDB,
@@ -45,7 +44,6 @@ from app.core.exceptions import (
 )
 from app.core.security import Security
 from app.email_texts import verification_message
-from app.worker.tasks.email import send_email
 
 SETTINGS = get_settings()
 

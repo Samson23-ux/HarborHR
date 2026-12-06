@@ -273,7 +273,7 @@ async def get_user_from_db(session_maker: async_sessionmaker, key: str, value: s
 
 @pytest_asyncio.fixture
 async def create_user(async_client: AsyncClient):
-    path: str = "app.api.services.auth.send_email.apply_async"
+    path: str = "app.api.services.email.send_email.apply_async"
 
     with patch(path) as email_patch:
         res: Response = await async_client.post(

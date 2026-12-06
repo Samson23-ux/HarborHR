@@ -684,7 +684,7 @@ class TestResendOtp:
 
         await add_user_to_db(session_maker, test_user.model_dump(), uuid7())
 
-        path: str = "app.api.services.auth.send_email.apply_async"
+        path: str = "app.api.services.email.send_email.apply_async"
 
         with patch(path) as email_patch:
             res: httpx.Response = await async_client.post(
@@ -713,7 +713,7 @@ class TestResendOtp:
 
         await add_user_to_db(session_maker, test_user.model_dump(), uuid7())
 
-        path: str = "app.api.services.auth.send_email.apply_async"
+        path: str = "app.api.services.email.send_email.apply_async"
 
         with patch(path) as email_patch:
             res: httpx.Response = await async_client.post(
@@ -741,7 +741,7 @@ class TestReactivateAccount:
 
         await add_user_to_db(session_maker, test_user.model_dump(), uuid7())
 
-        path: str = "app.api.services.auth.send_email.apply_async"
+        path: str = "app.api.services.email.send_email.apply_async"
 
         with patch(path) as email_patch:
             res = await async_client.patch(
@@ -777,7 +777,7 @@ class TestReactivateAccount:
     async def test_reactivate_account_with_invalid_email(
         self, async_client: httpx.AsyncClient
     ):
-        path: str = "app.api.services.auth.send_email.apply_async"
+        path: str = "app.api.services.email.send_email.apply_async"
 
         with patch(path) as email_patch:
             res = await async_client.patch(
@@ -797,7 +797,7 @@ class TestReactivateAccount:
         test_user = await _get_test_user()
         await add_user_to_db(session_maker, test_user.model_dump(), uuid7())
 
-        path: str = "app.api.services.auth.send_email.apply_async"
+        path: str = "app.api.services.email.send_email.apply_async"
 
         with patch(path) as email_patch:
             res = await async_client.patch(
