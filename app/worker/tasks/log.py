@@ -1,0 +1,55 @@
+import psycopg2
+from celery.exceptions import Reject
+
+from app.api.repo.employee import EmployeeLogRepository
+from app.api.repo.redis import RedisRepository
+from app.api.repo.run_log import RunStateLogRepository, RunValueLogRepository
+from app.core.config import get_settings
+from app.core.enum import AppLog
+from app.core.exceptions import MaxRetriesError
+from app.worker import BaseTaskWithFailure, celery_app, get_db_session, get_redis_client
+lazy from app.api.services.log import (
+    EmployeeLogService,
+    RunStateLogService,
+    RunValueLogService,
+)
+
+SETTINGS = get_settings()
+
+
+LOG_EVENT = {
+    AppLog.EMPLOYEE_LOG: (EmployeeLogService, EmployeeLogRepository, "employee_log"),
+    AppLog.RUN_STATE_LOG: (RunStateLogService, RunStateLogRepository, "run_state_log"),
+    AppLog.RUN_VALUE_LOG: (RunValueLogService, RunValueLogRepository, "run_value_log"),
+}
+
+
+@celery_app.task(base=BaseTaskWithFailure, bind=True)
+def log_event(self, payload: dict):
+    try:
+        session = get_db_session()
+        redis = RedisRepository(sync_redis=get_redis_client())
+
+        key: str = f"idempotency:{self.request.id}"
+
+        if not redis.get_idempotency_key(key):
+            service, repo, attr = LOG_EVENT[payload["event"]]
+            func = getattr(service(repo=repo(sync_session=session)), attr)
+
+            func(payload["data"])
+
+            redis.mark_idempotency_key(key)
+    except (
+        psycopg2.OperationalError,
+        psycopg2.InterfaceError,
+        psycopg2.extensions.TransactionRollbackError,
+    ) as exc:
+        """retry for transient errors"""
+        try:
+            raise self.retry(
+                exc=MaxRetriesError(str(exc)), countdown=self._backoff_countdown()
+            )
+        except MaxRetriesError as exc:
+            raise Reject(exc, requeue=False)
+    except Exception as exc:  # noqa: BLE001
+        raise Reject(exc, requeue=False)

@@ -72,6 +72,12 @@ class AdjustmentStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class AppLog(StrEnum):
+    EMPLOYEE_LOG = "employee_log"
+    RUN_VALUE_LOG = "run_value_log"
+    RUN_STATE_LOG = "run_state_log"
+
+
 class ErrorCode(StrEnum):
     """Machine-readable error codes returned to clients. Single source of truth."""
 

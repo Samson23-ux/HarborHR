@@ -40,6 +40,7 @@ from app.deps import (
     write_limiter,
 )
 from app.main import app
+from app.worker.tasks.log import log_event
 
 SECURITY = Security()
 SETTINGS = get_settings()
@@ -174,6 +175,12 @@ async def test_redis_client(_redis_client):
 async def flush_redis(test_redis_client: Redis):
     yield
     await test_redis_client.flushdb()
+
+
+@pytest.fixture(autouse=True)
+def mock_log_event():
+    with patch.object(log_event, "apply_async") as log_patch:
+        yield log_patch
 
 
 async def _no_rate_limit():

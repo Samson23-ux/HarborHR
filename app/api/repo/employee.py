@@ -2,7 +2,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import selectinload
 
-from app.api.models.employee import Employee
+from app.api.models.employee import Employee, EmployeeLog
 from app.api.repo.base import BaseRepository
 from app.api.schemas.employee import Base as EmployeeBase
 from app.api.schemas.employee import (
@@ -10,6 +10,7 @@ from app.api.schemas.employee import (
     EmployeeListQuery,
     EmployeeSearchQuery,
 )
+from app.api.schemas.log import LogBase
 from app.utils import parse_iso_datetime
 
 
@@ -137,3 +138,19 @@ class EmployeeRepository(BaseRepository[EmployeeBase, Employee]):
         )
 
         return await self.sort_and_paginate(stmt, list_query)
+
+
+class EmployeeLogRepository(BaseRepository[LogBase, EmployeeLog]):
+    model = EmployeeLog
+
+    def _entity_to_model(self, entity):
+        return EmployeeLog(**entity.model_dump())
+
+    def _get_filters(self, **filters):
+        return super()._get_filters(**filters)
+
+    def _get_sort_fields(self, sort):
+        return super()._get_sort_fields(sort)
+
+    def _parse_cursor_value(self, val):
+        return super()._parse_cursor_value(val)

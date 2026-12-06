@@ -33,11 +33,13 @@ from app.api.schemas.employee import (
 from app.api.schemas.employee import (
     EmploymentPeriod as EmploymentPeriodSchema,
 )
-from app.api.schemas.user import CachedUser
+from app.api.schemas.log import EmployeeLogInDb
+from app.api.schemas.user import CachedUser, UserResponse
 from app.api.services.employee_pay import EmployeePayService
 from app.api.services.employment_period import EmploymentPeriodService
 from app.api.services.role import RoleService
 from app.api.services.user import UserService
+from app.core.enum import AppLog
 from app.core.exceptions import (
     ActiveEmploymentPeriodError,
     EmployeePayExistsError,
@@ -47,6 +49,7 @@ from app.core.exceptions import (
     ServerError,
     UserLinkedError,
 )
+from app.worker.tasks.log import log_event
 
 QUERY_EXCLUDE = {"limit", "sort", "cursor", "details"}
 
@@ -77,8 +80,20 @@ class EmployeeService:
     async def _set_current_org(self, org_id):
         await self._employee_repo.set_org_id_async(org_id)
 
+    @staticmethod
+    def _log_employee(log: EmployeeLogInDb):
+        log_event.apply_async(
+            priority=1,
+            kwargs={
+                "payload": {
+                    "event": AppLog.EMPLOYEE_LOG,
+                    "data": log.model_dump(mode="json"),
+                }
+            },
+        )
+
     async def _link_employee_to_user(
-        self, org_id: UUID, user_id: UUID, employee_id: UUID
+        self, admin: UUID, org_id: UUID, user_id: UUID, employee_id: UUID
     ):
         user: User | None = await self._user_service._get_user(
             with_role=True,
@@ -90,12 +105,17 @@ class EmployeeService:
 
         if not user:
             sentry_logger.warning(
-                "User not found with id {user_id} for employee create", user_id=user
+                "User not found with id {user_id} for employee create", user_id=user_id
             )
             raise NotFoundError(entity="User")
 
         if user.employee_id:
-            sentry_logger.warning("")
+            sentry_logger.warning(
+                "User {user_id} is already linked to employee {employee_id}",
+                user_id=user_id,
+                employee_id=user.employee_id,
+                details={"org_id": org_id},
+            )
             raise UserLinkedError()
 
         user.employee_id = employee_id
@@ -103,7 +123,17 @@ class EmployeeService:
 
         await self._user_service.update_user(user)
 
-        # TODO: Log employee create using celery task
+        self._log_employee(
+            EmployeeLogInDb(
+                reason=f"Employee {employee_id} linked to user {user_id}",
+                current_values=UserResponse.model_validate(user).model_dump(
+                    mode="json"
+                ),
+                organization_id=org_id,
+                created_by=admin,
+                employee_id=employee_id,
+            )
+        )
 
     @staticmethod
     def _employee_response_with_details(
@@ -258,7 +288,7 @@ class EmployeeService:
 
             if employee_create.user_id:
                 await self._link_employee_to_user(
-                    org_id, employee_create.user_id, employee_id
+                    curr_user.id, org_id, employee_create.user_id, employee_id
                 )
 
             employee_response: EmployeeResponseWithDetails = (
@@ -271,7 +301,17 @@ class EmployeeService:
 
             await self._uow.commit()
 
-            # TODO: Log employee create using celery task
+            self._log_employee(
+                EmployeeLogInDb(
+                    reason=f"Employee {employee_id} created",
+                    current_values=EmployeeResponse.model_validate(employee).model_dump(
+                        mode="json"
+                    ),
+                    organization_id=org_id,
+                    created_by=user_id,
+                    employee_id=employee_id,
+                )
+            )
 
             sentry_logger.info(
                 "Employee {employee_id} created by user {user_id}",
@@ -417,7 +457,9 @@ class EmployeeService:
         employee_id: UUID,
         employee_update: EmployeeUpdate,
     ) -> EmployeeResponse:
+        user_id = curr_user.id
         org_id = curr_user.organization_id
+
         await self._set_current_org(org_id)
 
         try:
@@ -435,6 +477,8 @@ class EmployeeService:
                 )
                 raise NotFoundError(entity="Employee")
 
+            prev_employee = employee
+
             update_fields: dict = employee_update.model_dump(exclude_none=True)
             for k, v in update_fields.items():
                 setattr(employee, k, v)
@@ -442,7 +486,21 @@ class EmployeeService:
             await self._employee_repo.commit()
             await self._employee_repo.refresh(employee)
 
-            # TODO: Log employee create using celery task
+            self._log_employee(
+                EmployeeLogInDb(
+                    reason=f"Employee {employee_id} updated",
+                    previous_values=EmployeeResponse.model_validate(
+                        prev_employee
+                    ).model_dump(mode="json"),
+                    current_values=EmployeeResponse.model_validate(employee).model_dump(
+                        mode="json"
+                    ),
+                    organization_id=org_id,
+                    created_by=user_id,
+                    employee_id=employee_id,
+                )
+            )
+
             sentry_logger.info(
                 "Employee {employee_id} updated",
                 employee_id=employee_id,
@@ -452,7 +510,7 @@ class EmployeeService:
         except NotFoundError:
             raise
         except Exception as exc:
-            await self._uow.rollback()
+            await self._employee_repo.rollback()
 
             sentry_sdk.capture_exception(exc)
             sentry_logger.error(
@@ -497,12 +555,23 @@ class EmployeeService:
                     employee_id=employee_id,
                     details={"org_id": org_id},
                 )
-                raise EmployeePayExistsError(
-                    effective_from=employee_pay.effective_from
-                )
+                raise EmployeePayExistsError(effective_from=employee_pay.effective_from)
 
             await pay_repo.commit()
             await pay_repo.refresh(pay_db)
+
+            self._log_employee(
+                EmployeeLogInDb(
+                    reason=f"Employee pay version {pay_db.version} created for "
+                    f"employee {employee_id}",
+                    current_values=EmployeePayResponse.model_validate(
+                        pay_db
+                    ).model_dump(mode="json"),
+                    organization_id=org_id,
+                    created_by=user_id,
+                    employee_id=employee_id,
+                )
+            )
 
             sentry_logger.info(
                 "Pay for employee {employee_id} created",
@@ -531,6 +600,7 @@ class EmployeeService:
         uow: UnitOfWorkRepository,
     ) -> EmploymentPeriodResponse:
         org_id = curr_user.organization_id
+        user_id = curr_user.id
 
         await self._set_current_org(org_id)
         period_repo: EmploymentPeriodRepository = uow.repo(EmploymentPeriodRepository)
@@ -576,6 +646,18 @@ class EmployeeService:
             await period_repo.commit()
             await period_repo.refresh(period_db)
 
+            self._log_employee(
+                EmployeeLogInDb(
+                    reason=f"Employment period created for employee {employee_id}",
+                    current_values=EmploymentPeriodResponse.model_validate(
+                        period_db
+                    ).model_dump(mode="json"),
+                    organization_id=org_id,
+                    created_by=user_id,
+                    employee_id=employee_id,
+                )
+            )
+
             sentry_logger.info(
                 "Employment period for employee {employee_id} created",
                 employee_id=employee_id,
@@ -603,6 +685,7 @@ class EmployeeService:
         employment_period_update: EmploymentPeriodUpdate,
         uow: UnitOfWorkRepository,
     ) -> EmploymentPeriodResponse:
+        user_id = curr_user.id
         org_id = curr_user.organization_id
 
         await self._set_current_org(org_id)
@@ -631,12 +714,27 @@ class EmployeeService:
                 )
                 raise InvalidEmploymentPeriodError()
 
+            prev_period = period
             period.end_date = employment_period_update.end_date
 
             await period_repo.commit()
             await period_repo.refresh(period)
 
-            # TODO: Log employee create using celery task
+            self._log_employee(
+                EmployeeLogInDb(
+                    reason=f"Employment period updated for employee {employee_id}",
+                    previous_values=EmploymentPeriodResponse.model_validate(
+                        prev_period
+                    ).model_dump(mode="json"),
+                    current_values=EmploymentPeriodResponse.model_validate(
+                        period
+                    ).model_dump(mode="json"),
+                    organization_id=org_id,
+                    created_by=user_id,
+                    employee_id=employee_id,
+                )
+            )
+
             sentry_logger.info(
                 "Employment period for employee {employee_id} updated",
                 employee_id=employee_id,
@@ -662,11 +760,13 @@ class EmployeeService:
         curr_user: User | CachedUser,
         employee_id: UUID,
     ):
+        user_id = curr_user.id
         org_id = curr_user.organization_id
+
         await self._set_current_org(org_id=org_id)
 
         try:
-            employee: Employee | None = await self._employee_repo.get_record(
+            employee: Employee | None = await self._employee_repo.get_employee(
                 id=employee_id,
                 organization_id=org_id,
                 is_active=True,
@@ -680,12 +780,28 @@ class EmployeeService:
                 )
                 raise NotFoundError(entity="Employee")
 
+            prev_employee = employee
+
             employee.is_active = False
             employee.updated_at = datetime.now(UTC)
 
             await self._employee_repo.commit()
 
-            # TODO: Log employee create using celery task
+            self._log_employee(
+                EmployeeLogInDb(
+                    reason=f"Employee {employee_id} deactivated",
+                    previous_values=EmployeeResponse.model_validate(
+                        prev_employee
+                    ).model_dump(mode="json"),
+                    current_values=EmployeeResponse.model_validate(employee).model_dump(
+                        mode="json"
+                    ),
+                    organization_id=org_id,
+                    created_by=user_id,
+                    employee_id=employee_id,
+                )
+            )
+
             sentry_logger.info(
                 "Employee {employee_id} deactivated",
                 employee_id=employee_id,
@@ -694,7 +810,7 @@ class EmployeeService:
         except NotFoundError:
             raise
         except Exception as exc:
-            await self._uow.rollback()
+            await self._employee_repo.rollback()
 
             sentry_sdk.capture_exception(exc)
             sentry_logger.error(
@@ -709,7 +825,9 @@ class EmployeeService:
         curr_user: User | CachedUser,
         employee_id: UUID,
     ) -> EmployeeResponse:
+        user_id = curr_user.id
         org_id = curr_user.organization_id
+
         await self._set_current_org(org_id)
 
         try:
@@ -727,13 +845,29 @@ class EmployeeService:
                 )
                 raise NotFoundError(entity="Employee")
 
+            prev_employee = employee
+
             employee.is_active = True
             employee.updated_at = datetime.now(UTC)
 
             await self._employee_repo.commit()
             await self._employee_repo.refresh(employee)
 
-            # TODO: Log employee create using celery task
+            self._log_employee(
+                EmployeeLogInDb(
+                    reason=f"Employee {employee_id} reactivated",
+                    previous_values=EmployeeResponse.model_validate(
+                        prev_employee
+                    ).model_dump(mode="json"),
+                    current_values=EmployeeResponse.model_validate(employee).model_dump(
+                        mode="json"
+                    ),
+                    organization_id=org_id,
+                    created_by=user_id,
+                    employee_id=employee_id,
+                )
+            )
+
             sentry_logger.info(
                 "Employee {employee_id} reactivated",
                 employee_id=employee_id,
@@ -743,7 +877,7 @@ class EmployeeService:
         except NotFoundError:
             raise
         except Exception as exc:
-            await self._uow.rollback()
+            await self._employee_repo.rollback()
 
             sentry_sdk.capture_exception(exc)
             sentry_logger.error(
