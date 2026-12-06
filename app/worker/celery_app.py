@@ -13,7 +13,7 @@ sentry_sdk.init(
     profile_lifecycle="trace",
 )
 
-tasks = ["app.worker.tasks.email"]
+tasks = ["app.worker.tasks.email", "app.worker.tasks.invite"]
 
 celery_app = Celery(
     main="celery_app",
@@ -23,3 +23,5 @@ celery_app = Celery(
 )
 
 celery_app.config_from_object("app.worker.celeryconfig")
+
+# TODO: Add a task to delete expired idempotency-key

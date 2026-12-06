@@ -64,4 +64,9 @@ class Invite(Base):
             unique=True,
             postgresql_where=(status == InviteStatus.ACTIVE),
         ),
+        Index(
+            "idx_invites_expires_at_active",
+            "expires_at",
+            postgresql_where=(status == InviteStatus.ACTIVE),
+        ),
     )

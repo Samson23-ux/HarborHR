@@ -1,6 +1,7 @@
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import selectinload
 
@@ -94,3 +95,16 @@ class InviteRepository(BaseRepository[InviteInDb, Invite]):
 
         stmt = select(self.model).where(*filter_conditions)
         return await self.sort_and_paginate(stmt, list_query)
+
+    def sync_expire_invites(self) -> int:
+        stmt = (
+            update(self.model)
+            .where(
+                self.model.status == InviteStatus.ACTIVE,
+                self.model.expires_at <= datetime.now(UTC),
+            )
+            .values(status=InviteStatus.EXPIRED)
+        )
+
+        res = self.sync_session.execute(stmt)
+        return res.rowcount or 0
