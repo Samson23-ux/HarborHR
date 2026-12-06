@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from app.api.schemas.response import Error, ErrorResponse
 from app.core.exceptions import (
     ActiveEmploymentPeriodError,
+    ApproverNotEligibleError,
     AuthenticationError,
     AuthorizationError,
     CredentialError,
@@ -12,14 +13,21 @@ from app.core.exceptions import (
     EntityExistsError,
     ErrorCode,
     GoogleSignInError,
+    IdempotencyKeyReusedError,
     InvalidEmploymentPeriodError,
     InvalidOtpError,
     InviteExistsError,
     InviteExpiredError,
     InviteUserExistsError,
+    NegativeNetPayError,
     NotFoundError,
     OauthSignInError,
     OtpAttemptsExceededError,
+    PayrollRunLockedError,
+    PayrollRunNotCalculatedError,
+    PayrollRunPeriodConflictError,
+    PayrollRunStateStaleError,
+    PreviousRunOpenError,
     RateLimitExceeded,
     ServerError,
     ServiceUnavailable,
@@ -97,14 +105,16 @@ class ExceptionHandler:
             ),
         )
 
-        # TODO: Replace error message for google/github sign in error
         self._app.add_exception_handler(
             exc_class_or_status_code=GoogleSignInError,
             handler=create_exception_handler(
                 status_code=403,
                 detail={
                     "status": "error",
-                    "message": "User is not authorized to make the requested action",
+                    "message": (
+                        "Google sign-in failed or was denied. Please try again or "
+                        "use another sign-in method."
+                    ),
                 },
             ),
         )
@@ -140,7 +150,7 @@ class ExceptionHandler:
                 status_code=409,
                 detail={
                     "status": "error",
-                    "message": "User linked to an existing employee"
+                    "message": "User linked to an existing employee",
                 },
             ),
         )
@@ -249,6 +259,119 @@ class ExceptionHandler:
                 detail={
                     "status": "error",
                     "message": "{entity} not found",
+                },
+            ),
+        )
+
+        self._app.add_exception_handler(
+            exc_class_or_status_code=PayrollRunPeriodConflictError,
+            handler=create_exception_handler(
+                status_code=409,
+                detail={
+                    "status": "error",
+                    "message": (
+                        "A payroll run already exists for this period. "
+                        "Cancel it before starting a new one."
+                    ),
+                },
+            ),
+        )
+
+        self._app.add_exception_handler(
+            exc_class_or_status_code=PreviousRunOpenError,
+            handler=create_exception_handler(
+                status_code=409,
+                detail={
+                    "status": "error",
+                    "message": (
+                        "A previous payroll run is still open. "
+                        "Close it before starting a new run."
+                    ),
+                },
+            ),
+        )
+
+        self._app.add_exception_handler(
+            exc_class_or_status_code=PayrollRunLockedError,
+            handler=create_exception_handler(
+                status_code=409,
+                detail={
+                    "status": "error",
+                    "message": (
+                        "The payroll run is being updated by another request. "
+                        "Try again shortly."
+                    ),
+                },
+            ),
+        )
+
+        self._app.add_exception_handler(
+            exc_class_or_status_code=PayrollRunStateStaleError,
+            handler=create_exception_handler(
+                status_code=409,
+                detail={
+                    "status": "error",
+                    "message": (
+                        "The payroll run has changed since it was loaded. "
+                        "Refresh and try again."
+                    ),
+                },
+            ),
+        )
+
+        self._app.add_exception_handler(
+            exc_class_or_status_code=PayrollRunNotCalculatedError,
+            handler=create_exception_handler(
+                status_code=409,
+                detail={
+                    "status": "error",
+                    "message": (
+                        "The payroll run has not finished calculating. "
+                        "Wait for it to complete before submitting."
+                    ),
+                },
+            ),
+        )
+
+        self._app.add_exception_handler(
+            exc_class_or_status_code=NegativeNetPayError,
+            handler=create_exception_handler(
+                status_code=422,
+                detail={
+                    "status": "error",
+                    "message": (
+                        "The payroll run can't be submitted because some employees "
+                        "have a negative net pay. See details."
+                    ),
+                },
+            ),
+        )
+
+        self._app.add_exception_handler(
+            exc_class_or_status_code=ApproverNotEligibleError,
+            handler=create_exception_handler(
+                status_code=403,
+                detail={
+                    "status": "error",
+                    "message": (
+                        "You took part in this payroll run, so you can't approve it. "
+                        "Another admin must approve it. If no other admin is "
+                        "eligible, add an admin to the organization."
+                    ),
+                },
+            ),
+        )
+
+        self._app.add_exception_handler(
+            exc_class_or_status_code=IdempotencyKeyReusedError,
+            handler=create_exception_handler(
+                status_code=409,
+                detail={
+                    "status": "error",
+                    "message": (
+                        "This idempotency key was already used with a different "
+                        "request payload."
+                    ),
                 },
             ),
         )

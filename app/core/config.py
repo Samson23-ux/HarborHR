@@ -84,6 +84,9 @@ class Settings(BaseSettings):
     # payroll run
     ROUNDING: str = ROUND_HALF_EVEN
     ROUNDING_PLACES: str = "0.01"
+    DEFAULT_TIMEZONE: str = "Africa/Lagos"
+    IDEMPOTENCY_EXPIRES_AT: int = 24
+    IDEMPOTENCY_REQUEST_SECRET: str
 
 
 @lru_cache(maxsize=1)

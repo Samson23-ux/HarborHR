@@ -193,6 +193,68 @@ class EmployeePayExistsError(AppException):
         self.effective_from = effective_from
 
 
+class PayrollRunPeriodConflictError(AppException):
+    """A non-cancelled run already exists for the requested period"""
+
+    def __init__(self):
+        super().__init__(ErrorCode.RUN_PERIOD_CONFLICT)
+
+
+class PreviousRunOpenError(AppException):
+    """An earlier period's run is still open and must be closed first"""
+
+    def __init__(self, run_id=None):
+        super().__init__(ErrorCode.PREVIOUS_RUN_OPEN)
+        self.details = {"run_id": str(run_id)} if run_id else None
+
+
+class PayrollRunLockedError(AppException):
+    """Another request currently holds the lock on the payroll run"""
+
+    def __init__(self):
+        super().__init__(ErrorCode.RUN_LOCKED)
+
+
+class PayrollRunStateStaleError(AppException):
+    """The payroll run changed state since it was read by the client"""
+
+    def __init__(self):
+        super().__init__(ErrorCode.RUN_STATE_STALE)
+
+
+class PayrollRunNotCalculatedError(AppException):
+    """The payroll run has not finished calculating"""
+
+    def __init__(self, computation_status):
+        super().__init__(ErrorCode.RUN_NOT_CALCULATED)
+        self.details = {"computation_status": str(computation_status)}
+
+
+class NegativeNetPayError(AppException):
+    """One or more employees in the payroll run have a negative net pay"""
+
+    def __init__(self, employee_ids):
+        super().__init__(ErrorCode.NEGATIVE_NET_PAY)
+        self.details = {
+            "reason": "Net pay is negative",
+            "employee_ids": [str(employee_id) for employee_id in employee_ids],
+        }
+
+
+class ApproverNotEligibleError(AppException):
+    """The admin took part in the payroll run and cannot approve it"""
+
+    def __init__(self):
+        super().__init__(ErrorCode.APPROVER_NOT_ELIGIBLE)
+
+
+class IdempotencyKeyReusedError(AppException):
+    """The same idempotency key was reused with a different request payload"""
+
+    def __init__(self):
+        super().__init__(ErrorCode.IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD)
+
+
 def create_exception_handler(
     status_code: int, detail: dict
 ) -> Callable[[Request, AppException], Awaitable[JSONResponse]]:

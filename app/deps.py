@@ -7,27 +7,38 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.models.user import User
+from app.api.repo.adjustment import AdjustmentRepository
 from app.api.repo.email import EmailRepository
 from app.api.repo.employee import EmployeeRepository
 from app.api.repo.employee_pay import EmployeePayRepository
 from app.api.repo.employment_period import EmploymentPeriodRepository
+from app.api.repo.idempotency import RequestIdempotencyKeyRepository
 from app.api.repo.invite import InviteRepository
 from app.api.repo.organization import OrganizationRepository
+from app.api.repo.payroll_run import PayrollRunRepository, RunOneOffValueRepository
+from app.api.repo.payslip import PayslipRepository, PayslipSegmentRepository
 from app.api.repo.redis import RedisRepository
 from app.api.repo.role import RoleRepository
+from app.api.repo.run_log import RunStateLogRepository, RunValueLogRepository
+from app.api.repo.run_participant import RunParticipantRepository
 from app.api.repo.statutory_rules import StatutoryRuleRepository
 from app.api.repo.uow import UnitOfWorkRepository
 from app.api.repo.user import UserRepository
 from app.api.schemas.user import CachedUser
+from app.api.services.adjustment import AdjustmentService
 from app.api.services.auth import AuthService
 from app.api.services.email import EmailService
 from app.api.services.employee import EmployeeService
 from app.api.services.employee_pay import EmployeePayService
 from app.api.services.employment_period import EmploymentPeriodService
+from app.api.services.idempotency import RequestIdempotencyKeyService
 from app.api.services.invite import InviteService
 from app.api.services.organization import OrganizationService
 from app.api.services.otp import OtpService
+from app.api.services.payroll_run import PayrollRunService, RunOneOffValueService
+from app.api.services.payslip import PayslipService
 from app.api.services.role import RoleService
+from app.api.services.run_participant import RunParticipantService
 from app.api.services.statutory_rules import StatutoryRuleService
 from app.api.services.user import UserService
 from app.core.config import get_settings
@@ -113,6 +124,46 @@ async def get_statutory_rule_repo(session: DBSession) -> StatutoryRuleRepository
     return StatutoryRuleRepository(async_session=session)
 
 
+async def get_payroll_run_repo(session: DBSession) -> PayrollRunRepository:
+    return PayrollRunRepository(async_session=session)
+
+
+async def get_run_one_off_value_repo(
+    session: DBSession,
+) -> RunOneOffValueRepository:
+    return RunOneOffValueRepository(async_session=session)
+
+
+async def get_run_participant_repo(session: DBSession) -> RunParticipantRepository:
+    return RunParticipantRepository(async_session=session)
+
+
+async def get_adjustment_repo(session: DBSession) -> AdjustmentRepository:
+    return AdjustmentRepository(async_session=session)
+
+
+async def get_idempotency_key_repo(
+    session: DBSession,
+) -> RequestIdempotencyKeyRepository:
+    return RequestIdempotencyKeyRepository(async_session=session)
+
+
+async def get_run_value_log_repo(session: DBSession) -> RunValueLogRepository:
+    return RunValueLogRepository(async_session=session)
+
+
+async def get_run_state_log_repo(session: DBSession) -> RunStateLogRepository:
+    return RunStateLogRepository(async_session=session)
+
+
+async def get_payslip_repo(session: DBSession) -> PayslipRepository:
+    return PayslipRepository(async_session=session)
+
+
+async def get_payslip_segment_repo(session: DBSession) -> PayslipSegmentRepository:
+    return PayslipSegmentRepository(async_session=session)
+
+
 async def get_unit_of_work(session: DBSession) -> UnitOfWorkRepository:
     return UnitOfWorkRepository(async_session=session)
 
@@ -130,6 +181,23 @@ InviteRepo = Annotated[InviteRepository, Depends(get_invite_repo)]
 RoleRepo = Annotated[RoleRepository, Depends(get_role_repo)]
 StatutoryRuleRepo = Annotated[
     StatutoryRuleRepository, Depends(get_statutory_rule_repo)
+]
+PayrollRunRepo = Annotated[PayrollRunRepository, Depends(get_payroll_run_repo)]
+RunOneOffValueRepo = Annotated[
+    RunOneOffValueRepository, Depends(get_run_one_off_value_repo)
+]
+RunParticipantRepo = Annotated[
+    RunParticipantRepository, Depends(get_run_participant_repo)
+]
+AdjustmentRepo = Annotated[AdjustmentRepository, Depends(get_adjustment_repo)]
+IdempotencyKeyRepo = Annotated[
+    RequestIdempotencyKeyRepository, Depends(get_idempotency_key_repo)
+]
+RunValueLogRepo = Annotated[RunValueLogRepository, Depends(get_run_value_log_repo)]
+RunStateLogRepo = Annotated[RunStateLogRepository, Depends(get_run_state_log_repo)]
+PayslipRepo = Annotated[PayslipRepository, Depends(get_payslip_repo)]
+PayslipSegmentRepo = Annotated[
+    PayslipSegmentRepository, Depends(get_payslip_segment_repo)
 ]
 UnitOfWorkRepo = Annotated[UnitOfWorkRepository, Depends(get_unit_of_work)]
 
@@ -178,6 +246,40 @@ async def get_statutory_rule_service(
     return StatutoryRuleService(statutory_rule_repo=statutory_rule_repo)
 
 
+async def get_payroll_run_service(
+    payroll_run_repo: PayrollRunRepo,
+) -> PayrollRunService:
+    return PayrollRunService(payroll_run_repo=payroll_run_repo)
+
+
+async def get_run_one_off_value_service(
+    run_one_off_value_repo: RunOneOffValueRepo,
+) -> RunOneOffValueService:
+    return RunOneOffValueService(run_one_off_value_repo=run_one_off_value_repo)
+
+
+async def get_run_participant_service(
+    run_participant_repo: RunParticipantRepo,
+) -> RunParticipantService:
+    return RunParticipantService(run_participant_repo=run_participant_repo)
+
+
+async def get_adjustment_service(
+    adjustment_repo: AdjustmentRepo,
+) -> AdjustmentService:
+    return AdjustmentService(adjustment_repo=adjustment_repo)
+
+
+async def get_idempotency_key_service(
+    idempotency_key_repo: IdempotencyKeyRepo,
+) -> RequestIdempotencyKeyService:
+    return RequestIdempotencyKeyService(idempotency_key_repo=idempotency_key_repo)
+
+
+async def get_payslip_service(payslip_repo: PayslipRepo) -> PayslipService:
+    return PayslipService(payslip_repo=payslip_repo)
+
+
 async def get_invite_service(
     security: SecurityDep, invite_repo: InviteRepo, redis_repo: RedisRepo
 ) -> InviteService:
@@ -211,6 +313,18 @@ StatutoryRuleServiceDep = Annotated[
     StatutoryRuleService, Depends(get_statutory_rule_service)
 ]
 InviteServiceDep = Annotated[InviteService, Depends(get_invite_service)]
+PayrollRunServiceDep = Annotated[PayrollRunService, Depends(get_payroll_run_service)]
+RunOneOffValueServiceDep = Annotated[
+    RunOneOffValueService, Depends(get_run_one_off_value_service)
+]
+RunParticipantServiceDep = Annotated[
+    RunParticipantService, Depends(get_run_participant_service)
+]
+AdjustmentServiceDep = Annotated[AdjustmentService, Depends(get_adjustment_service)]
+IdempotencyKeyServiceDep = Annotated[
+    RequestIdempotencyKeyService, Depends(get_idempotency_key_service)
+]
+PayslipServiceDep = Annotated[PayslipService, Depends(get_payslip_service)]
 
 # ------------------------ Auth dependency ---------------------------- #
 
