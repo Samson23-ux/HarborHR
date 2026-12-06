@@ -1,4 +1,6 @@
+from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -92,3 +94,13 @@ class StatutoryRuleRepository(BaseRepository[StatutoryRuleBase, StatutoryRule]):
             .returning(self.model)
         )
         return result.scalar()
+
+    async def get_active_statutory_rule(self, period_first_day: datetime) -> UUID | None:
+        stmt = (
+            select(self.model.id, func.max(self.model.version))
+            .where(self.model.effective_from <= period_first_day)
+            .group_by(self.model.id)
+        )
+
+        res = await self.async_session.execute(stmt)
+        return res.scalar()

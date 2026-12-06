@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 
 import sentry_sdk
@@ -77,9 +78,9 @@ class StatutoryRuleService:
                 created_by=curr_user.id, **statutory_rule.model_dump()
             )
 
-            rule_db: StatutoryRule | None = (
-                await self._statutory_rule_repo.create_statutory_rule(rule_in_db)
-            )
+            rule_db: (
+                StatutoryRule | None
+            ) = await self._statutory_rule_repo.create_statutory_rule(rule_in_db)
 
             if not rule_db:
                 sentry_logger.warning(
@@ -114,3 +115,8 @@ class StatutoryRuleService:
                 user_id=curr_user.id,
             )
             raise ServerError() from exc
+
+    async def get_active_statutory_rule(self, period_first_day: datetime):
+        return await self._statutory_rule_repo.get_active_statutory_rule(
+            period_first_day
+        )

@@ -26,12 +26,11 @@ class StatutoryRule(Base):
         UUID, server_default=text("uuid_generate_v7()")
     )
     relief: Mapped[Decimal] = mapped_column(Numeric(14, 2))
-    relief_percentage: Mapped[Decimal] = mapped_column(Numeric(3))
+    relief_percentage: Mapped[Decimal] = mapped_column(Numeric(3, 1))
     employee_pension_rate: Mapped[Decimal] = mapped_column(Numeric(3, 1))
     employer_pension_rate: Mapped[Decimal] = mapped_column(Numeric(3, 1))
     tax_bands: Mapped[dict] = mapped_column(JSONB)
     version: Mapped[int] = mapped_column(Integer)
-    
     effective_from: Mapped[date] = mapped_column(Date)
     created_by: Mapped[uuid.UUID] = mapped_column(
         UUID,
