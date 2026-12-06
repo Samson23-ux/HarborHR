@@ -1,0 +1,75 @@
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from sqlalchemy import (
+    UUID,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Numeric,
+    PrimaryKeyConstraint,
+    String,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.api.models.base import Base
+from app.core.enum import AdjustmentComponent, AdjustmentStatus
+
+
+class Adjustment(Base):
+    __tablename__ = "adjustment"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, server_default=text("uuid_generate_v7()")
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey(
+            "organizations.id", name="adjustment_organization_fk", ondelete="RESTRICT"
+        ),
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey("employees.id", name="adjustment_employee_fk", ondelete="RESTRICT"),
+    )
+    payroll_run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey("payroll_run.id", name="adjustment_run_id_fk", ondelete="RESTRICT"),
+    )
+    applied_in_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey(
+            "payroll_run.id", name="adjustment_applied_in_run_fk", ondelete="RESTRICT"
+        ),
+    )
+    component_type: Mapped[AdjustmentComponent] = mapped_column(
+        Enum(AdjustmentComponent, values_callable=lambda e: [m.value for m in e]),
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
+    status: Mapped[AdjustmentStatus] = mapped_column(
+        Enum(AdjustmentStatus, values_callable=lambda e: [m.value for m in e]),
+        default=AdjustmentStatus.PENDING,
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey("users.id", name="adjustment_created_by_fk", ondelete="RESTRICT"),
+    )
+    reason: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="adjustment_pk"),
+        Index("idx_adjustment_org_run_id", "organization_id", "payroll_run_id"),
+        UniqueConstraint(
+            "employee_id",
+            "payroll_run_id",
+            "component_type",
+            name="employee_run_adjustment_uq",
+        ),
+    )

@@ -31,6 +31,47 @@ class OtpPurpose(StrEnum):
     ACCOUNT_REACTIVATION = "account_reactivation"
 
 
+class PayrollRunStatus(StrEnum):
+    PAID = "paid"
+    DRAFT = "draft"
+    APPROVED = "approved"
+    CANCELLED = "cancelled"
+    IN_REVIEW = "in_review"
+
+
+class ComputationStatus(StrEnum):
+    FAILED = "failed"
+    CALCULATED = "calculated"
+    CALCULATING = "calculating"
+
+
+class ParticipantAction(StrEnum):
+    PAID = "paid"
+    STARTED = "started"
+    APPROVED = "approved"
+    ADJUSTED = "adjusted"
+    SUBMITTED = "submitted"
+    SENT_BACK = "sent_back"
+    CANCELLED = "cancelled"
+    RECALCULATED = "recalculated"
+    # ONE_OFF_ENTERED = "one_off_entered"
+
+
+class AdjustmentComponent(StrEnum):
+    BASIC = "basic"
+    BONUS = "bonus"
+    HOUSING = "housing"
+    TRANSPORT = "transport"
+    REIMBURSEMENT = "reimbursement"
+    OTHER_ALLOWANCE = "other_allowance"
+
+
+class AdjustmentStatus(StrEnum):
+    APPLIED = "applied"
+    PENDING = "pending"
+    CANCELLED = "cancelled"
+
+
 class ErrorCode(StrEnum):
     """Machine-readable error codes returned to clients. Single source of truth."""
 
