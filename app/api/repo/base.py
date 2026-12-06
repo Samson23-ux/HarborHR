@@ -3,7 +3,7 @@ import json
 from abc import ABC, abstractmethod
 from binascii import Error as binascii_error
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, TypeVar
 from uuid import UUID
 
@@ -215,7 +215,7 @@ class BaseRepository[Entity: BaseModel, SqlAlchemyModel: Base](ABC):
         if records:
             sort_value = getattr(records[: list_query.limit][-1], sort_field)
 
-            if isinstance(sort_value, datetime):
+            if isinstance(sort_value, (datetime, date)):
                 sort_value = sort_value.isoformat()
 
             payload: dict = {
