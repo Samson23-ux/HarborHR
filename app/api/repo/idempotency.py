@@ -46,7 +46,7 @@ class RequestIdempotencyKeyRepository(
     async def create_idempotency(
         self, key: IdempotencyKeyInDb
     ) -> RequestIdempotencyKey | None:
-        stmt = pg_insert(self.model).values(**key.model_dump(mode="json"))
+        stmt = pg_insert(self.model).values(**key.model_dump())
         stmt = stmt.on_conflict_do_update(
             index_elements=["organization_id", "key"],
             set_={
