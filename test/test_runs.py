@@ -1,0 +1,976 @@
+import asyncio
+from contextvars import ContextVar
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4, uuid7
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+from asgi_lifespan import LifespanManager
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+
+from app.api.models.idempotency import RequestIdempotencyKey
+from app.api.models.organization import Organization
+from app.api.models.payroll_run import PayrollRun, RunOneOffValue
+from app.api.models.run_participant import RunParticipant
+from app.api.models.statutory_rules import StatutoryRule
+from app.api.models.user import User
+from app.api.services.payroll_run import PayrollRunService
+from app.core.config import get_settings
+from app.core.enum import (
+    ComputationStatus,
+    ErrorCode,
+    ParticipantAction,
+    PayrollRunStatus,
+)
+from app.database.session import get_session
+from app.deps import get_redis_client, read_limiter, write_limiter
+from app.main import app
+from test.conftest import (
+    _login_user,
+    _no_rate_limit,
+    add_employee_to_db,
+    add_statutory_rule_to_db,
+    add_user,
+)
+
+SETTINGS = get_settings()
+TODAY = datetime.now(ZoneInfo(SETTINGS.DEFAULT_TIMEZONE)).date()
+
+_CURRENT_SESSION: ContextVar = ContextVar("current_session")
+
+
+async def _get_context_session():
+    yield _CURRENT_SESSION.get()
+
+
+
+def _headers(idempotency_key: str | None = None) -> dict[str, str]:
+    headers = {"Idempotency-Key": idempotency_key or uuid4().hex}
+    return headers
+
+
+async def _add_run_to_db(
+    session_maker: async_sessionmaker,
+    user: dict,
+    *,
+    rule_id=None,
+    **overrides,
+) -> dict:
+    if rule_id is None:
+        rule = await add_statutory_rule_to_db(
+            session_maker, user["id"], TODAY - timedelta(days=1)
+        )
+        rule_id = rule["id"]
+
+    run = {
+        "id": uuid7(),
+        "organization_id": user["organization_id"],
+        "period": TODAY,
+        "statutory_rule_id": rule_id,
+        "run_status": PayrollRunStatus.DRAFT,
+        "computation_status": ComputationStatus.CALCULATED,
+        "started_at": datetime.now(UTC),
+        "last_enqueued_at": datetime.now(UTC),
+    }
+    run.update(overrides)
+
+    async with session_maker() as session:
+        session.add(PayrollRun(**run))
+        await session.commit()
+
+    return run
+
+
+async def _add_participant_to_db(
+    session_maker: async_sessionmaker,
+    run: dict,
+    user: dict,
+    action: ParticipantAction,
+) -> dict:
+    participant = {
+        "id": uuid7(),
+        "organization_id": run["organization_id"],
+        "user_id": user["id"],
+        "payroll_run_id": run["id"],
+        "action": action,
+    }
+
+    async with session_maker() as session:
+        session.add(RunParticipant(**participant))
+        await session.commit()
+
+    return participant
+
+
+async def _get_run(
+    session_maker: async_sessionmaker, run_id
+) -> PayrollRun | None:
+    async with session_maker() as session:
+        return await session.scalar(select(PayrollRun).where(PayrollRun.id == run_id))
+
+
+async def _get_participants(
+    session_maker: async_sessionmaker, run_id
+) -> list[RunParticipant]:
+    async with session_maker() as session:
+        res = await session.execute(
+            select(RunParticipant).where(RunParticipant.payroll_run_id == run_id)
+        )
+        return list(res.scalars().all())
+
+
+async def _get_one_off_values(
+    session_maker: async_sessionmaker, run_id
+) -> list[RunOneOffValue]:
+    async with session_maker() as session:
+        res = await session.execute(
+            select(RunOneOffValue).where(RunOneOffValue.payroll_run_id == run_id)
+        )
+        return list(res.scalars().all())
+
+
+async def _cleanup_committed(engine: AsyncEngine, org_id, user_id):
+    statements = [
+        delete(RequestIdempotencyKey).where(
+            RequestIdempotencyKey.organization_id == org_id
+        ),
+        delete(RunOneOffValue).where(RunOneOffValue.organization_id == org_id),
+        delete(RunParticipant).where(RunParticipant.organization_id == org_id),
+        delete(PayrollRun).where(PayrollRun.organization_id == org_id),
+    ]
+    if user_id is not None:
+        statements.append(
+            delete(StatutoryRule).where(StatutoryRule.created_by == user_id)
+        )
+    statements.extend(
+        [
+            delete(User).where(User.organization_id == org_id),
+            delete(Organization).where(Organization.id == org_id),
+        ]
+    )
+
+    async with engine.connect() as conn:
+        for stmt in statements:
+            await conn.execute(stmt)
+        await conn.commit()
+
+
+class TestStartRun:
+    @pytest.mark.asyncio
+    async def test_start_run(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+        mock_log_event,
+    ):
+        user = await admin_user(uuid7())
+        employee = await add_employee_to_db(session_maker, user["organization_id"])
+        await add_statutory_rule_to_db(
+            session_maker, user["id"], TODAY - timedelta(days=1)
+        )
+
+        res = await async_client.post(
+            "/runs",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+            json={
+                "employees_one_off_value": [
+                    {
+                        "employee_id": str(employee["id"]),
+                        "bonus": "5000.00",
+                        "reimbursement": "1000.00",
+                    }
+                ]
+            },
+        )
+
+        assert res.status_code == 202
+        data = res.json()["data"]
+        assert data["run_status"] == PayrollRunStatus.DRAFT
+        assert data["computation_status"] == ComputationStatus.CALCULATING
+        assert data["started_at"] is None
+        assert data["organization_id"] == str(user["organization_id"])
+
+        run = await _get_run(session_maker, data["id"])
+        assert run is not None
+
+        participants = await _get_participants(session_maker, run.id)
+        assert [p.action for p in participants] == [ParticipantAction.STARTED]
+
+        one_offs = await _get_one_off_values(session_maker, run.id)
+        assert len(one_offs) == 1
+        assert one_offs[0].employee_id == employee["id"]
+
+        assert mock_log_event.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_start_run_replays_idempotent_response(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        await add_statutory_rule_to_db(
+            session_maker, user["id"], TODAY - timedelta(days=1)
+        )
+        headers = {
+            **_headers("replay-key"),
+            **await _login_user(async_client, user),
+        }
+
+        first = await async_client.post("/runs", headers=headers, json={})
+        second = await async_client.post("/runs", headers=headers, json={})
+
+        assert first.status_code == 202
+        assert second.status_code == 202
+        assert first.json()["data"]["id"] == second.json()["data"]["id"]
+
+        async with session_maker() as session:
+            res = await session.execute(
+                select(PayrollRun).where(
+                    PayrollRun.organization_id == user["organization_id"]
+                )
+            )
+            assert len(list(res.scalars().all())) == 1
+
+    @pytest.mark.asyncio
+    async def test_start_run_when_previous_run_is_open(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        rule = await add_statutory_rule_to_db(
+            session_maker, user["id"], TODAY - timedelta(days=1)
+        )
+        await _add_run_to_db(
+            session_maker,
+            user,
+            rule_id=rule["id"],
+            period=TODAY - timedelta(days=1),
+        )
+
+        res = await async_client.post(
+            "/runs",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+            json={},
+        )
+
+        assert res.status_code == 409
+        assert res.json()["error"]["code"] == ErrorCode.PREVIOUS_RUN_OPEN
+
+    @pytest.mark.asyncio
+    async def test_start_run_when_period_already_exists(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        rule = await add_statutory_rule_to_db(
+            session_maker, user["id"], TODAY - timedelta(days=1)
+        )
+        await _add_run_to_db(session_maker, user, rule_id=rule["id"])
+
+        res = await async_client.post(
+            "/runs",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+            json={},
+        )
+
+        assert res.status_code == 409
+        assert res.json()["error"]["code"] == ErrorCode.RUN_PERIOD_CONFLICT
+
+    @pytest.mark.asyncio
+    async def test_start_run_with_unknown_employee(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        await add_statutory_rule_to_db(
+            session_maker, user["id"], TODAY - timedelta(days=1)
+        )
+
+        res = await async_client.post(
+            "/runs",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+            json={
+                "employees_one_off_value": [
+                    {"employee_id": str(uuid7()), "bonus": "10.00"}
+                ]
+            },
+        )
+
+        assert res.status_code == 404
+        assert res.json()["error"]["code"] == ErrorCode.NOT_FOUND
+
+    @pytest.mark.asyncio
+    async def test_start_run_forbidden_for_staff(
+        self, async_client: httpx.AsyncClient, session_maker: async_sessionmaker
+    ):
+        org_id = uuid7()
+        user = await add_user(org_id, session_maker, role_key="staff")
+
+        res = await async_client.post(
+            "/runs",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+            json={},
+        )
+
+        assert res.status_code == 403
+        assert res.json()["error"]["code"] == ErrorCode.NOT_PERMITTED
+
+
+class TestIdempotency:
+    @pytest.mark.asyncio
+    async def test_reused_key_with_different_payload(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        employee = await add_employee_to_db(session_maker, user["organization_id"])
+        await add_statutory_rule_to_db(
+            session_maker, user["id"], TODAY - timedelta(days=1)
+        )
+        key = uuid4().hex
+        auth = await _login_user(async_client, user)
+
+        first = await async_client.post(
+            "/runs",
+            headers={**_headers(key), **auth},
+            json={},
+        )
+        second = await async_client.post(
+            "/runs",
+            headers={**_headers(key), **auth},
+            json={
+                "employees_one_off_value": [
+                    {"employee_id": str(employee["id"]), "bonus": "10.00"}
+                ]
+            },
+        )
+
+        assert first.status_code == 202
+        assert second.status_code == 409
+        assert (
+            second.json()["error"]["code"]
+            == ErrorCode.IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD
+        )
+
+    @pytest.mark.asyncio
+    async def test_concurrent_transition_replays_first_response(
+        self,
+        async_engine: AsyncEngine,
+        test_redis_client,
+        monkeypatch,
+        mock_log_event,
+    ):
+        org_id = uuid7()
+        user = None
+
+        seed_conn = await async_engine.connect()
+        try:
+            seed_maker = async_sessionmaker(bind=seed_conn, expire_on_commit=False)
+            user = await add_user(
+                org_id,
+                seed_maker,
+                role_key="admin",
+                email=f"concurrent_{uuid4().hex}@example.com",
+            )
+            await add_statutory_rule_to_db(
+                seed_maker,
+                user["id"],
+                TODAY - timedelta(days=1),
+                version=int(uuid4().int % 1_000_000) + 1,
+            )
+        finally:
+            await seed_conn.close()
+
+        conn1 = await async_engine.connect()
+        conn2 = await async_engine.connect()
+        session1 = async_sessionmaker(bind=conn1, expire_on_commit=False)()
+        session2 = async_sessionmaker(bind=conn2, expire_on_commit=False)()
+
+        first_reached = asyncio.Event()
+        release_first = asyncio.Event()
+        original_payload = PayrollRunService._run_payload
+
+        async def delayed_payload(service, org, run_id):
+            first_reached.set()
+            await release_first.wait()
+            return await original_payload(service, org, run_id)
+
+        monkeypatch.setattr(PayrollRunService, "_run_payload", delayed_payload)
+
+        app.dependency_overrides[get_session] = _get_context_session
+        app.dependency_overrides[get_redis_client] = lambda: test_redis_client
+        app.dependency_overrides[read_limiter.dependency] = _no_rate_limit
+        app.dependency_overrides[write_limiter.dependency] = _no_rate_limit
+
+        try:
+            async with (
+                LifespanManager(app),
+                AsyncClient(
+                    transport=ASGITransport(app), base_url="http://localhost/api/v1"
+                ) as client,
+            ):
+                app.state.redis = test_redis_client
+
+                token = _CURRENT_SESSION.set(session1)
+                try:
+                    auth = await _login_user(client, user)
+                finally:
+                    _CURRENT_SESSION.reset(token)
+
+                headers = {**_headers(uuid4().hex), **auth}
+
+                async def post_with_session(session):
+                    token = _CURRENT_SESSION.set(session)
+                    try:
+                        return await client.post("/runs", headers=headers, json={})
+                    finally:
+                        _CURRENT_SESSION.reset(token)
+
+                first_task = asyncio.create_task(post_with_session(session1))
+                await asyncio.wait_for(first_reached.wait(), timeout=5)
+                second_task = asyncio.create_task(post_with_session(session2))
+
+                await asyncio.sleep(0.25)
+                assert not first_task.done()
+                assert not second_task.done()
+                release_first.set()
+
+                first, second = await asyncio.gather(first_task, second_task)
+
+                assert first.status_code == 202
+                assert second.status_code == 202
+                assert first.json()["data"]["id"] == second.json()["data"]["id"]
+
+                async with async_engine.connect() as conn:
+                    runs = (
+                        await conn.execute(
+                            select(PayrollRun).where(
+                                PayrollRun.organization_id == org_id
+                            )
+                        )
+                    ).scalars().all()
+                    participants = (
+                        await conn.execute(
+                            select(RunParticipant).where(
+                                RunParticipant.organization_id == org_id
+                            )
+                        )
+                    ).scalars().all()
+
+                assert len(runs) == 1
+                assert len(participants) == 1
+                assert mock_log_event.call_count == 1
+        finally:
+            app.dependency_overrides.clear()
+            await session1.close()
+            await session2.close()
+            await conn1.close()
+            await conn2.close()
+            await _cleanup_committed(
+                async_engine, org_id, user["id"] if user is not None else None
+            )
+
+
+class TestGetRuns:
+    @pytest.mark.asyncio
+    async def test_get_runs(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(session_maker, user)
+
+        res = await async_client.get(
+            "/runs?limit=10",
+            headers=await _login_user(async_client, user),
+        )
+
+        assert res.status_code == 200
+        data = res.json()["data"]
+        assert len(data) == 1
+        assert data[0]["id"] == str(run["id"])
+
+    @pytest.mark.asyncio
+    async def test_get_runs_when_none_exist(
+        self, async_client: httpx.AsyncClient, admin_user
+    ):
+        user = await admin_user(uuid7())
+
+        res = await async_client.get(
+            "/runs?limit=10", headers=await _login_user(async_client, user)
+        )
+
+        assert res.status_code == 404
+        assert res.json()["error"]["code"] == ErrorCode.NOT_FOUND
+
+    @pytest.mark.asyncio
+    async def test_get_run(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(session_maker, user)
+
+        res = await async_client.get(
+            f"/runs/{run['id']}", headers=await _login_user(async_client, user)
+        )
+
+        assert res.status_code == 200
+        assert res.json()["data"]["id"] == str(run["id"])
+
+    @pytest.mark.asyncio
+    async def test_get_run_not_found(
+        self, async_client: httpx.AsyncClient, admin_user
+    ):
+        user = await admin_user(uuid7())
+
+        res = await async_client.get(
+            f"/runs/{uuid7()}", headers=await _login_user(async_client, user)
+        )
+
+        assert res.status_code == 404
+        assert res.json()["error"]["code"] == ErrorCode.NOT_FOUND
+
+    @pytest.mark.asyncio
+    async def test_get_run_from_another_organization_is_not_found(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        owner = await admin_user(uuid7())
+        stranger = await admin_user(uuid7())
+        run = await _add_run_to_db(session_maker, owner)
+
+        res = await async_client.get(
+            f"/runs/{run['id']}", headers=await _login_user(async_client, stranger)
+        )
+
+        assert res.status_code == 404
+        assert res.json()["error"]["code"] == ErrorCode.NOT_FOUND
+
+
+class TestRecalculateRun:
+    @pytest.mark.asyncio
+    async def test_recalculate_draft_run(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        rule = await add_statutory_rule_to_db(
+            session_maker, user["id"], TODAY - timedelta(days=1)
+        )
+        run = await _add_run_to_db(session_maker, user, rule_id=rule["id"])
+        employee = await add_employee_to_db(session_maker, user["organization_id"])
+
+        res = await async_client.post(
+            f"/runs/{run['id']}/recalculate",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+            json={
+                "employees_one_off_value": [
+                    {"employee_id": str(employee["id"]), "bonus": "2500.00"}
+                ]
+            },
+        )
+
+        assert res.status_code == 202
+        data = res.json()["data"]
+        assert data["run_status"] == PayrollRunStatus.DRAFT
+        assert data["computation_status"] == ComputationStatus.CALCULATING
+
+        participants = await _get_participants(session_maker, run["id"])
+        assert [p.action for p in participants] == [ParticipantAction.RECALCULATED]
+
+    @pytest.mark.asyncio
+    async def test_recalculate_non_draft_run(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(
+            session_maker, user, run_status=PayrollRunStatus.IN_REVIEW
+        )
+
+        res = await async_client.post(
+            f"/runs/{run['id']}/recalculate",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+            json={},
+        )
+
+        assert res.status_code == 409
+        assert res.json()["error"]["code"] == ErrorCode.RUN_STATE_STALE
+
+    @pytest.mark.asyncio
+    async def test_recalculate_unknown_run(
+        self, async_client: httpx.AsyncClient, admin_user
+    ):
+        user = await admin_user(uuid7())
+
+        res = await async_client.post(
+            f"/runs/{uuid7()}/recalculate",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+            json={},
+        )
+
+        assert res.status_code == 404
+        assert res.json()["error"]["code"] == ErrorCode.NOT_FOUND
+
+
+class TestRunTransitions:
+    @pytest.mark.asyncio
+    async def test_submit_calculated_run(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(session_maker, user)
+
+        res = await async_client.patch(
+            f"/runs/{run['id']}/submit",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+        )
+
+        assert res.status_code == 200
+        assert res.json()["data"]["run_status"] == PayrollRunStatus.IN_REVIEW
+
+        participants = await _get_participants(session_maker, run["id"])
+        assert [p.action for p in participants] == [ParticipantAction.SUBMITTED]
+
+    @pytest.mark.asyncio
+    async def test_submit_requires_calculated_run(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(
+            session_maker, user, computation_status=ComputationStatus.CALCULATING
+        )
+
+        res = await async_client.patch(
+            f"/runs/{run['id']}/submit",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+        )
+
+        assert res.status_code == 409
+        assert res.json()["error"]["code"] == ErrorCode.RUN_NOT_CALCULATED
+
+    @pytest.mark.asyncio
+    async def test_send_back_to_draft(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(
+            session_maker, user, run_status=PayrollRunStatus.IN_REVIEW
+        )
+
+        res = await async_client.patch(
+            f"/runs/{run['id']}/send-back",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+            data={"reason": "Numbers need review"},
+        )
+
+        assert res.status_code == 200
+        assert res.json()["data"]["run_status"] == PayrollRunStatus.DRAFT
+
+        participants = await _get_participants(session_maker, run["id"])
+        assert [p.action for p in participants] == [ParticipantAction.SENT_BACK]
+
+    @pytest.mark.asyncio
+    async def test_cancel_draft_run(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(session_maker, user)
+
+        res = await async_client.patch(
+            f"/runs/{run['id']}/cancel",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+        )
+
+        assert res.status_code == 200
+        assert res.json()["data"]["run_status"] == PayrollRunStatus.CANCELLED
+
+        participants = await _get_participants(session_maker, run["id"])
+        assert [p.action for p in participants] == [ParticipantAction.CANCELLED]
+
+    @pytest.mark.asyncio
+    async def test_approve_rejects_a_participant(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(
+            session_maker, user, run_status=PayrollRunStatus.IN_REVIEW
+        )
+        await _add_participant_to_db(
+            session_maker, run, user, ParticipantAction.SUBMITTED
+        )
+
+        res = await async_client.patch(
+            f"/runs/{run['id']}/approve",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+        )
+
+        assert res.status_code == 403
+        assert res.json()["error"]["code"] == ErrorCode.APPROVER_NOT_ELIGIBLE
+
+    @pytest.mark.asyncio
+    async def test_approve_run(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(
+            session_maker, user, run_status=PayrollRunStatus.IN_REVIEW
+        )
+        await _add_participant_to_db(
+            session_maker, run, user, ParticipantAction.SUBMITTED
+        )
+        approver = await admin_user(user["organization_id"])
+
+        res = await async_client.patch(
+            f"/runs/{run['id']}/approve",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, approver),
+            },
+        )
+
+        assert res.status_code == 200
+        assert res.json()["data"]["run_status"] == PayrollRunStatus.APPROVED
+
+        participants = await _get_participants(session_maker, run["id"])
+        assert ParticipantAction.APPROVED in [p.action for p in participants]
+
+    @pytest.mark.asyncio
+    async def test_approve_requires_in_review_run(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(session_maker, user)
+
+        res = await async_client.patch(
+            f"/runs/{run['id']}/approve",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+        )
+
+        assert res.status_code == 409
+        assert res.json()["error"]["code"] == ErrorCode.RUN_STATE_STALE
+
+    @pytest.mark.asyncio
+    async def test_mark_paid(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(
+            session_maker, user, run_status=PayrollRunStatus.APPROVED
+        )
+
+        res = await async_client.patch(
+            f"/runs/{run['id']}/mark-paid",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+            data={"payment_reference": "PAY-2026-0001"},
+        )
+
+        assert res.status_code == 200
+        data = res.json()["data"]
+        assert data["run_status"] == PayrollRunStatus.PAID
+        assert data["payment_reference"] == "PAY-2026-0001"
+
+        participants = await _get_participants(session_maker, run["id"])
+        assert [p.action for p in participants] == [ParticipantAction.PAID]
+
+    @pytest.mark.asyncio
+    async def test_mark_paid_requires_approved_run(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(
+            session_maker, user, run_status=PayrollRunStatus.IN_REVIEW
+        )
+
+        res = await async_client.patch(
+            f"/runs/{run['id']}/mark-paid",
+            headers={
+                **_headers(),
+                **await _login_user(async_client, user),
+            },
+            data={"payment_reference": "PAY-2026-0001"},
+        )
+
+        assert res.status_code == 409
+        assert res.json()["error"]["code"] == ErrorCode.RUN_STATE_STALE
+
+
+class TestRunParticipants:
+    @pytest.mark.asyncio
+    async def test_get_run_participants(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(session_maker, user)
+        participant = await _add_participant_to_db(
+            session_maker, run, user, ParticipantAction.STARTED
+        )
+
+        res = await async_client.get(
+            f"/runs/{run['id']}/participants?limit=10",
+            headers=await _login_user(async_client, user),
+        )
+
+        assert res.status_code == 200
+        data = res.json()["data"]
+        assert len(data) == 1
+        assert data[0]["id"] == str(participant["id"])
+
+    @pytest.mark.asyncio
+    async def test_get_run_participants_when_none_exist(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(session_maker, user)
+
+        res = await async_client.get(
+            f"/runs/{run['id']}/participants?limit=10",
+            headers=await _login_user(async_client, user),
+        )
+
+        assert res.status_code == 404
+        assert res.json()["error"]["code"] == ErrorCode.NOT_FOUND
+
+    @pytest.mark.asyncio
+    async def test_get_run_participant(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(session_maker, user)
+        participant = await _add_participant_to_db(
+            session_maker, run, user, ParticipantAction.STARTED
+        )
+
+        res = await async_client.get(
+            f"/runs/{run['id']}/participants/{participant['id']}",
+            headers=await _login_user(async_client, user),
+        )
+
+        assert res.status_code == 200
+        assert res.json()["data"]["id"] == str(participant["id"])
+
+    @pytest.mark.asyncio
+    async def test_get_run_participant_not_found(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        run = await _add_run_to_db(session_maker, user)
+
+        res = await async_client.get(
+            f"/runs/{run['id']}/participants/{uuid7()}",
+            headers=await _login_user(async_client, user),
+        )
+
+        assert res.status_code == 404
+        assert res.json()["error"]["code"] == ErrorCode.NOT_FOUND
+
+
