@@ -250,11 +250,14 @@ def _get_signup_payload():
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def seed_role(session_maker: async_sessionmaker):
-    async with session_maker() as session:
-        for v in APP_ROLE.values():
-            session.add(DbRole(**v))
-        await session.commit()
+async def seed_role(async_engine: AsyncEngine):
+    async with async_engine.connect() as conn:
+        await conn.execute(
+            insert(DbRole)
+            .values(list(APP_ROLE.values()))
+            .on_conflict_do_nothing(index_elements=["id"])
+        )
+        await conn.commit()
 
 
 async def add_user_to_db(session_maker: async_sessionmaker, user: dict, org_id: UUID):
