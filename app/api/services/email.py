@@ -36,7 +36,7 @@ class EmailService:
         email_db: EmailInDB = EmailInDB(id=uuid7(), processed_email=recipient_email)
         await self.create_email(email_db)
 
-        send_email.apply_async(priority=3, kwargs=payload)
+        send_email.apply_async(priority=5, kwargs=payload)
 
     def get_processed_email(self, email_id: UUID) -> Email | None:
         email: Email | None = self._email_repo.get_sync_record(id=email_id)

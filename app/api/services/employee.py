@@ -1,5 +1,6 @@
+from calendar import monthrange
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import UUID, uuid7
 
 import sentry_sdk
@@ -10,6 +11,7 @@ from app.api.models.user import User
 from app.api.repo.employee import EmployeeRepository
 from app.api.repo.employee_pay import EmployeePayRepository
 from app.api.repo.employment_period import EmploymentPeriodRepository
+from app.api.repo.payroll_run import PayrollRunRepository
 from app.api.repo.redis import RedisRepository
 from app.api.repo.role import RoleRepository
 from app.api.repo.uow import UnitOfWorkRepository
@@ -20,6 +22,7 @@ from app.api.schemas.employee import (
     EmployeeListQuery,
     EmployeePayInDb,
     EmployeePayResponse,
+    EmployeePayVoid,
     EmployeeResponse,
     EmployeeResponseWithDetails,
     EmployeeSearchQuery,
@@ -43,7 +46,9 @@ from app.core.enum import AppLog
 from app.core.exceptions import (
     ActiveEmploymentPeriodError,
     EmployeePayExistsError,
+    EmployeePayVoidNotAllowedError,
     EntityExistsError,
+    InvalidEmployeePayEffectiveFromError,
     InvalidEmploymentPeriodError,
     NotFoundError,
     ServerError,
@@ -236,6 +241,22 @@ class EmployeeService:
         try:
             employee_id = uuid7()
 
+            if (
+                employee_create.employee_pay.effective_from
+                > employee_create.employment_period.start_date
+            ):
+                sentry_logger.warning(
+                    "Pay effective_from must be on or before the employment period "
+                    "start_date",
+                    details={"org_id": org_id},
+                )
+                raise InvalidEmployeePayEffectiveFromError(
+                    reason=(
+                        "effective_from must be on or before the employment period "
+                        "start_date"
+                    )
+                )
+
             role_id: UUID | None = await self._role_service.select_role_id(
                 name=employee_create.role
             )
@@ -320,7 +341,7 @@ class EmployeeService:
                 details={"org_id": org_id},
             )
             return employee_response
-        except EntityExistsError, NotFoundError:
+        except EntityExistsError, NotFoundError, InvalidEmployeePayEffectiveFromError:
             raise
         except Exception as exc:
             await self._uow.rollback()
@@ -532,8 +553,32 @@ class EmployeeService:
 
         await self._set_current_org(org_id)
         pay_repo: EmployeePayRepository = uow.repo(EmployeePayRepository)
+        run_repo: PayrollRunRepository = uow.repo(PayrollRunRepository)
 
         try:
+            latest_run = await run_repo.get_latest_finalized_run(org_id)
+
+            if latest_run:
+                run_period_last_day = date(
+                    latest_run.period.year,
+                    latest_run.period.month,
+                    monthrange(latest_run.period.year, latest_run.period.month)[1],
+                )
+
+                if employee_pay.effective_from > run_period_last_day:
+                    sentry_logger.warning(
+                        "Pay effective_from is after the latest approved or paid "
+                        "run period",
+                        effective_from=employee_pay.effective_from,
+                        details={"org_id": org_id},
+                    )
+                    raise InvalidEmployeePayEffectiveFromError(
+                        reason=(
+                            "effective_from must be on or before the last day of "
+                            "the latest approved or paid payroll run's period"
+                        )
+                    )
+
             pay_in_db = EmployeePayInDb(
                 employee_id=employee_id,
                 organization_id=org_id,
@@ -579,7 +624,7 @@ class EmployeeService:
                 details={"org_id": org_id},
             )
             return EmployeePayResponse.model_validate(pay_db)
-        except EmployeePayExistsError:
+        except EmployeePayExistsError, InvalidEmployeePayEffectiveFromError:
             raise
         except Exception as exc:
             await pay_repo.rollback()
@@ -587,6 +632,111 @@ class EmployeeService:
             sentry_sdk.capture_exception(exc)
             sentry_logger.error(
                 "Error occurred while creating pay for employee {employee_id}",
+                employee_id=employee_id,
+                details={"org_id": org_id},
+            )
+            raise ServerError() from exc
+
+    async def void_employee_pay(
+        self,
+        curr_user: User | CachedUser,
+        employee_id: UUID,
+        pay_id: UUID,
+        employee_pay_void: EmployeePayVoid,
+        uow: UnitOfWorkRepository,
+    ) -> EmployeePayResponse:
+        org_id = curr_user.organization_id
+        user_id = curr_user.id
+
+        await self._set_current_org(org_id)
+        pay_repo: EmployeePayRepository = uow.repo(EmployeePayRepository)
+        run_repo: PayrollRunRepository = uow.repo(PayrollRunRepository)
+
+        try:
+            pay: EmployeePay | None = await pay_repo.get_record(
+                id=pay_id,
+                employee_id=employee_id,
+                organization_id=org_id,
+            )
+
+            if not pay:
+                sentry_logger.warning(
+                    "Pay {pay_id} not found for employee {employee_id}",
+                    pay_id=pay_id,
+                    employee_id=employee_id,
+                    details={"org_id": org_id},
+                )
+                raise NotFoundError(entity="EmployeePay")
+
+            if pay.voided_at is not None:
+                raise EmployeePayVoidNotAllowedError(
+                    reason="This pay record has already been voided."
+                )
+
+            latest_run = await run_repo.get_latest_finalized_run(org_id)
+
+            if latest_run:
+                run_period_last_day = date(
+                    latest_run.period.year,
+                    latest_run.period.month,
+                    monthrange(latest_run.period.year, latest_run.period.month)[1],
+                )
+
+                if pay.effective_from <= run_period_last_day:
+                    sentry_logger.warning(
+                        "Pay {pay_id} falls on or before the latest approved or paid "
+                        "run period and cannot be voided",
+                        pay_id=pay_id,
+                        effective_from=pay.effective_from,
+                        details={"org_id": org_id},
+                    )
+                    raise EmployeePayVoidNotAllowedError(
+                        reason=(
+                            "effective_from must be after the last day of the latest "
+                            "approved or paid payroll run's period to void this pay."
+                        )
+                    )
+
+            prev_pay = EmployeePayResponse.model_validate(pay)
+            pay.voided_by = user_id
+            pay.voided_reason = employee_pay_void.reason
+            pay.voided_at = datetime.now(UTC)
+
+            await pay_repo.commit()
+            await pay_repo.refresh(pay)
+
+            self._log_employee(
+                EmployeeLogInDb(
+                    reason=(
+                        f"Employee pay version {pay.version} voided for employee "
+                        f"{employee_id}: {employee_pay_void.reason}"
+                    ),
+                    previous_values=prev_pay.model_dump(mode="json"),
+                    current_values=EmployeePayResponse.model_validate(pay).model_dump(
+                        mode="json"
+                    ),
+                    organization_id=org_id,
+                    created_by=user_id,
+                    employee_id=employee_id,
+                )
+            )
+
+            sentry_logger.info(
+                "Pay {pay_id} for employee {employee_id} voided",
+                pay_id=pay_id,
+                employee_id=employee_id,
+                details={"org_id": org_id},
+            )
+            return EmployeePayResponse.model_validate(pay)
+        except NotFoundError, EmployeePayVoidNotAllowedError:
+            raise
+        except Exception as exc:
+            await pay_repo.rollback()
+
+            sentry_sdk.capture_exception(exc)
+            sentry_logger.error(
+                "Error occurred while voiding pay {pay_id} for employee {employee_id}",
+                pay_id=pay_id,
                 employee_id=employee_id,
                 details={"org_id": org_id},
             )
@@ -886,3 +1036,6 @@ class EmployeeService:
                 details={"org_id": org_id},
             )
             raise ServerError() from exc
+
+    def _get_organization_employees(self, run_period, **filters) -> Sequence[Employee]:
+        return self._employee_repo.get_organization_employees(run_period, **filters)

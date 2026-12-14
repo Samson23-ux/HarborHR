@@ -127,9 +127,9 @@ class PayrollRunSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     total_payslips: int
-    total_gross: int
-    total_employee_pension: int
-    total_employer_pension: int
+    total_gross: Decimal
+    total_employee_pension: Decimal
+    total_employer_pension: Decimal
     total_paye: Decimal
     total_deductions: Decimal  # (employee pension + PAYE + other deductions)
     total_net: Decimal

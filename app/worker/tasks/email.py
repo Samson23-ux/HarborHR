@@ -3,13 +3,15 @@ from datetime import UTC, datetime
 import psycopg2
 from celery.exceptions import Reject
 from resend.exceptions import ResendError
+from sqlalchemy.orm import Session
 
 from app.api.models.email import Email
+from app.api.repo.email import EmailRepository
+from app.api.services.email import EmailService
 from app.core.config import get_settings
 from app.core.enum import EmailStatus
 from app.core.exceptions import MaxRetriesError
-from app.worker import BaseTaskWithFailure, celery_app
-lazy from app.worker import get_email_service
+from app.worker import BaseTaskWithFailure, celery_app, get_db_session
 
 SETTINGS = get_settings()
 SENDER_EMAIL = SETTINGS.API_EMAIL
@@ -23,9 +25,10 @@ def send_email(
     email_message: str,
     recipient_email: str,
 ):
-    try:
-        email_service = get_email_service()
+    session: Session = get_db_session()
+    email_service = EmailService(email_repo=EmailRepository(sync_session=session))
 
+    try:
         email_service.api_key = RESEND_API_KEY
         email_service.send(
             SENDER_EMAIL, recipient_email, email_subject, email_message, self.request.id
@@ -64,3 +67,5 @@ def send_email(
     except Exception as exc:  # noqa: BLE001
         self._handle_failure(self.request.kwargs)
         raise Reject(exc, requeue=False)
+    finally:
+        session.close()

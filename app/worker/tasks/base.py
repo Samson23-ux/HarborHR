@@ -4,10 +4,15 @@ from uuid import UUID
 
 import sentry_sdk
 import sentry_sdk.logger as sentry_logger
+from sqlalchemy.orm import Session
 
 from app.api.models.email import Email
-from app.core.enum import EmailStatus
-from app.worker import celery_app
+from app.api.repo.email import EmailRepository
+from app.api.repo.payroll_run import PayrollRunRepository
+from app.api.services.email import EmailService
+from app.api.services.task_run import TaskRunService
+from app.core.enum import ComputationStatus, EmailStatus
+from app.worker import celery_app, get_db_session
 
 
 class BaseTaskWithFailure(celery_app.Task):
@@ -35,9 +40,9 @@ class BaseTaskWithFailure(celery_app.Task):
         return countdown
 
     def _handle_failure(self, kwargs):
-        from app.worker import get_email_service
+        session: Session = get_db_session()
+        email_service = EmailService(email_repo=EmailRepository(sync_session=session))
 
-        email_service = get_email_service()
         try:
             email_id: UUID = kwargs.get("email_id")
             email: Email | None = email_service.get_processed_email(email_id)
@@ -50,4 +55,28 @@ class BaseTaskWithFailure(celery_app.Task):
             sentry_sdk.capture_exception(exc)
             sentry_logger.error("Error occurred while saving email delievery status")
         finally:
-            email_service._email_repo.close()
+            session.close()
+
+    def _mark_run_as_failed(self, kwargs):
+        session: Session = get_db_session()
+        run_service = TaskRunService(
+            run_repo=PayrollRunRepository(sync_session=session)
+        )
+
+        try:
+            run_id = kwargs.get("run_id")
+            org_id = kwargs.get("org_id")
+
+            run_service.update_run_status(org_id, run_id, ComputationStatus.FAILED)
+            session.commit()
+        except Exception as exc:  # noqa: BLE001
+            session.rollback()
+
+            sentry_sdk.capture_exception(exc)
+            sentry_logger.error(
+                "Error occurred while updating payroll run {run_id} status",
+                run_id=run_id,
+                details={"org_id": org_id},
+            )
+        finally:
+            session.close()

@@ -1,6 +1,7 @@
 import psycopg2
 import sentry_sdk.logger as sentry_logger
 from celery.exceptions import Reject
+from sqlalchemy.orm import Session
 
 from app.api.repo.invite import InviteRepository
 from app.core.exceptions import MaxRetriesError
@@ -9,14 +10,12 @@ from app.worker import BaseTaskWithFailure, celery_app, get_db_session
 
 @celery_app.task(base=BaseTaskWithFailure, bind=True)
 def expire_invites(self):
-    session = None
+    session: Session = get_db_session()
+    invite_repo = InviteRepository(sync_session=session)
 
     try:
-        session = next(get_db_session())
-        invite_repo = InviteRepository(sync_session=session)
-
         expired_count = invite_repo.sync_expire_invites()
-        invite_repo.sync_commit()
+        session.commit()
 
         if expired_count:
             sentry_logger.info(
@@ -28,6 +27,8 @@ def expire_invites(self):
         psycopg2.extensions.TransactionRollbackError,
     ) as exc:
         """retry for transient errors"""
+        session.rollback()
+
         try:
             raise self.retry(
                 exc=MaxRetriesError(str(exc)), countdown=self._backoff_countdown()
@@ -35,7 +36,7 @@ def expire_invites(self):
         except MaxRetriesError as exc:
             raise Reject(exc, requeue=False)
     except Exception as exc:  # noqa: BLE001
+        session.rollback()
         raise Reject(exc, requeue=False)
     finally:
-        if session is not None:
-            session.close()
+        session.close()

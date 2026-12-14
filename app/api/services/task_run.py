@@ -1,0 +1,598 @@
+from calendar import monthrange
+from collections.abc import Sequence
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from uuid import UUID, uuid7
+
+import sentry_sdk
+import sentry_sdk.logger as sentry_logger
+
+from app.api.models.employee import Employee, EmployeePay, EmploymentPeriod
+from app.api.models.statutory_rules import StatutoryRule
+from app.api.repo.payroll_run import PayrollRunRepository
+from app.api.repo.redis import RedisRepository
+from app.api.schemas.payroll_run import PayrollRunSummary
+from app.api.schemas.payslip import PayslipInDb, PayslipSegmentInDb
+from app.api.services.pay_calculation import PayCalculation
+from app.api.services.payslip import PayslipSegmentService, PayslipService
+from app.core.config import get_settings
+from app.core.enum import ComputationStatus, PayrollRunStatus
+lazy from app.api.services.employee import EmployeeService
+
+SETTINGS = get_settings()
+
+
+class TaskRunService:
+    def __init__(
+        self,
+        org_id: UUID,
+        run_id: UUID,
+        redis_repo: RedisRepository,
+        run_repo: PayrollRunRepository,
+    ):
+        self._org_id = org_id
+        self._run_id = run_id
+
+        self._run_repo = run_repo
+        self._redis_repo = redis_repo
+
+        self._per_employee_adjustments = {}
+        self._per_employee_one_off_values = {}
+
+        self._payslips = []
+        self._segments = []
+        self._payslips_per_id = {}
+
+        self._total_payslips = 0
+        self._total_gross = Decimal("0.00")
+        self._total_employee_pension = Decimal("0.00")
+        self._total_employer_pension = Decimal("0.00")
+        self._total_paye = Decimal("0.00")
+        self._total_deductions = Decimal("0.00")
+        self._total_net = Decimal("0.00")
+
+    def _scope_one_off_values(self, one_off_values):
+        for o in one_off_values:
+            self._per_employee_one_off_values[o["employee_id"]] = {
+                "bonus": o["bonus"],
+                "reimbursement": o["reimbursement"],
+            }
+
+    def _scope_adjustments(self, adjustments):
+        for a in adjustments:
+            employee_id = a["employee_id"]
+            value = {
+                "adjustment_id": a["id"],
+                "amount": a["amount"],
+                "component_type": a["component_type"],
+                "adjustment_type": a["adjustment_type"],
+                "corrects_run_id": self._run_id,
+            }
+
+            if employee_id in self._per_employee_adjustments:
+                self._per_employee_adjustments[employee_id].append(value)
+            else:
+                self._per_employee_adjustments[employee_id] = [value]
+
+    def _get_employment_period_days(
+        self, run_period: date, periods: list[EmploymentPeriod]
+    ) -> list[tuple[EmploymentPeriod, int]]:
+        latest_period = periods[0]
+        run_total_days = monthrange(run_period.year, run_period.month)[1]
+
+        if latest_period.start_date.month < run_period.month:
+            days_paid = None
+            if not latest_period.end_date:
+                days_paid = run_total_days
+            else:
+                days_paid = latest_period.end_date.day
+
+            return [(periods[0], days_paid)]
+
+        period = []
+        for p in periods:
+            days_paid = None
+
+            if p.start_date.month < run_period.month:
+                break
+
+            if not p.end_date:
+                days_paid = run_total_days - p.start_date.day + 1
+            else:
+                days_paid = p.end_date.day - p.start_date.day + 1
+
+            if p.start_date.month == run_period.month:
+                period.append((p, days_paid))
+
+        return period
+
+    def _get_employee_pay(self, run_period: date, pay: list[EmployeePay]):
+        if pay[0].effective_from.month < run_period.month:
+            return [pay[0]]
+
+        res = []
+        for p in pay:
+            if p.effective_from.month < run_period.month:
+                break
+
+            if p.effective_from.month == run_period.month:
+                res.append(p)
+
+        return res
+
+    def _send_heartbeat(self):
+        self._redis_repo.set_key_sync(
+            f"ping:{self._run_id}", "1", SETTINGS.RUN_HEARTBEAT_INTERVAL * 2
+        )
+
+    def _payslip_payload(
+        self,
+        slip_id: UUID,
+        gross: Decimal,
+        bonus: Decimal,
+        net_pay: Decimal,
+        employee_id: UUID,
+        monthly_paye: Decimal,
+        reimbursement: Decimal,
+        adjustments_total: int,
+        other_deduction: Decimal,
+        pensionable_pay: Decimal,
+        employee_pension: Decimal,
+        employer_pension: Decimal,
+        adjustments: list[dict] | None = None,
+    ) -> PayslipInDb:
+        return PayslipInDb(
+            id=slip_id,
+            organization_id=self._org_id,
+            payroll_run_id=self._run_id,
+            employee_id=employee_id,
+            gross=gross,
+            pensionable_pay=pensionable_pay,
+            employee_pension=employee_pension,
+            employer_pension=employer_pension,
+            bonus=bonus,
+            reimbursement=reimbursement,
+            adjustments_total=adjustments_total,
+            other_deduction=other_deduction,
+            monthly_paye=monthly_paye,
+            net_pay=net_pay,
+            adjustments=adjustments,
+        )
+
+    def _payslip_segment_payload(
+        self,
+        pay_id: UUID,
+        slip_id: UUID,
+        days_paid: int,
+        gross: Decimal,
+        segment_num: int,
+        with_bonus: dict,
+        monthly_paye: Decimal,
+        pensionable_pay: Decimal,
+        relief_without_one_off: Decimal,
+        pay_calculation: PayCalculation,
+        annual_tax_without_one_off: Decimal,
+        annual_gross_without_one_off: Decimal,
+        annual_taxable_without_one_off: Decimal,
+    ) -> PayslipSegmentInDb:
+        return PayslipSegmentInDb(
+            organization_id=self._org_id,
+            payslip_id=slip_id,
+            employee_pay_id=pay_id,
+            segment_num=segment_num,
+            days_paid=days_paid,
+            basic=pay_calculation.basic,
+            housing=pay_calculation.housing,
+            transport=pay_calculation.transport,
+            other_allowance=pay_calculation.other_allowance,
+            gross=gross,
+            pensionable_pay=pensionable_pay,
+            annual_gross=with_bonus.get("annual_gross_with_one_off")
+            or annual_gross_without_one_off,
+            relief=with_bonus.get("relief_with_one_off") or relief_without_one_off,
+            annual_taxable_without_one_off=annual_taxable_without_one_off,
+            annual_taxable_with_one_off=with_bonus.get("annual_taxable_with_one_off"),
+            annual_tax=with_bonus.get("annual_tax_with_one_off")
+            or annual_tax_without_one_off,
+            one_off_tax=with_bonus.get("one_off_tax"),
+            monthly_paye=monthly_paye,
+        )
+
+    def _update_summary_counter(
+        self,
+        gross: Decimal,
+        employee_pension: Decimal,
+        employer_pension: Decimal,
+        paye: Decimal,
+        deductions: Decimal,
+        net: Decimal,
+    ):
+        self._total_net += net
+        self._total_paye += paye
+        self._total_gross += gross
+        self._total_deductions += deductions
+        self._total_employee_pension += employee_pension
+        self._total_employer_pension += employer_pension
+
+    @staticmethod
+    def _tax_with_one_off(
+        bonus: Decimal | None,
+        adjustments: list[dict] | None,
+        employee_pension: Decimal,
+        pay_calculation: PayCalculation,
+        statutory_rule: StatutoryRule,
+        annual_tax_without_one_off: Decimal,
+    ):
+        annual_gross_with_one_off = pay_calculation.calculate_annual_gross(
+            bonus, adjustments
+        )
+        relief_with_one_off = pay_calculation.calculate_relief(
+            statutory_rule.relief,
+            statutory_rule.relief_percentage,
+            annual_gross_with_one_off,
+        )
+
+        annual_taxable_with_one_off = pay_calculation.calculate_annual_taxable(
+            annual_gross_with_one_off, employee_pension, relief_with_one_off
+        )
+        annual_tax_with_one_off = pay_calculation.calculate_annual_tax(
+            statutory_rule.tax_bands, annual_taxable_with_one_off
+        )
+
+        one_off_tax = annual_tax_with_one_off - annual_tax_without_one_off
+
+        return {
+            "one_off_tax": one_off_tax,
+            "relief_with_one_off": relief_with_one_off,
+            "annual_tax_with_one_off": annual_tax_with_one_off,
+            "annual_gross_with_one_off": annual_gross_with_one_off,
+            "annual_taxable_with_one_off": annual_taxable_with_one_off,
+        }
+
+    def _compute_components(
+        self,
+        days_paid: int,
+        calendar_days: int,
+        statutory_rule: StatutoryRule,
+        pay_calculation: PayCalculation,
+        *,
+        bonus: Decimal | None = None,
+        adjustments: list[dict] | None = None,
+        reimbursement: Decimal | None = None,
+        other_deduction: Decimal | None = None,
+    ):
+        gross, adjustments_total = pay_calculation.calculate_gross(
+            days_paid, calendar_days, bonus, adjustments
+        )
+        pensionable_pay = pay_calculation.calculate_pensionable_pay(
+            days_paid, calendar_days, adjustments
+        )
+
+        employee_pension = pay_calculation.calculate_pension(
+            pensionable_pay, statutory_rule.employee_pension_rate
+        )
+        employer_pension = pay_calculation.calculate_pension(
+            pensionable_pay, statutory_rule.employer_pension_rate
+        )
+
+        annual_gross_without_one_off = pay_calculation.calculate_annual_gross()
+        relief_without_one_off = pay_calculation.calculate_relief(
+            statutory_rule.relief,
+            statutory_rule.relief_percentage,
+            annual_gross_without_one_off,
+        )
+
+        employee_pension_tax = pay_calculation.calculate_pension(
+            pay_calculation.calculate_pensionable_pay(calendar_days, calendar_days),
+            statutory_rule.employee_pension_rate,
+        )
+
+        annual_taxable_without_one_off = pay_calculation.calculate_annual_taxable(
+            annual_gross_without_one_off, employee_pension_tax, relief_without_one_off
+        )
+        annual_tax_without_one_off = pay_calculation.calculate_annual_tax(
+            statutory_rule.tax_bands, annual_taxable_without_one_off
+        )
+
+        monthly_paye = pay_calculation.calculate_paye(
+            annual_tax_without_one_off, days_paid, calendar_days
+        )
+
+        with_one_off = {}
+        if bonus or adjustments:
+            with_one_off = self._tax_with_one_off(
+                bonus,
+                adjustments,
+                employee_pension_tax,
+                pay_calculation,
+                statutory_rule,
+                annual_tax_without_one_off,
+            )
+
+            monthly_paye += with_one_off.get("one_off_tax")
+            monthly_paye = max(
+                monthly_paye,
+                Decimal("0.00"),
+            )
+
+        net_pay = pay_calculation.calculate_net(
+            gross,
+            employee_pension,
+            monthly_paye,
+            adjustments,
+            reimbursement,
+            other_deduction,
+        )
+
+        return {
+            "gross": gross,
+            "net_pay": net_pay,
+            "with_one_off": with_one_off,
+            "monthly_paye": monthly_paye,
+            "pensionable_pay": pensionable_pay,
+            "employee_pension": employee_pension,
+            "employer_pension": employer_pension,
+            "adjustments_total": adjustments_total,
+            "relief_without_one_off": relief_without_one_off,
+            "annual_tax_without_one_off": annual_tax_without_one_off,
+            "annual_gross_without_one_off": annual_gross_without_one_off,
+            "annual_taxable_without_one_off": annual_taxable_without_one_off,
+        }
+
+    def _compute_segment(
+        self,
+        pay_id: UUID,
+        slip_id: UUID,
+        segment_num: int,
+        days_paid: int,
+        adjustments: list | None,
+        calendar_days: int,
+        statutory_rule: StatutoryRule,
+        pay_calculation: PayCalculation,
+        *,
+        bonus: Decimal | None = None,
+        reimbursement: Decimal | None = None,
+        other_deduction: Decimal | None = None,
+    ) -> PayslipSegmentInDb:
+        components = {}
+        components = self._compute_components(
+            days_paid,
+            calendar_days,
+            statutory_rule,
+            pay_calculation,
+            bonus=bonus,
+            adjustments=adjustments,
+            reimbursement=reimbursement,
+            other_deduction=other_deduction,
+        )
+
+        if slip_id in self._payslips_per_id:
+            self._payslips_per_id[slip_id]["gross"] += components["gross"]
+            self._payslips_per_id[slip_id]["net_pay"] += components["net_pay"]
+            self._payslips_per_id[slip_id]["other_deduction"] += (
+                other_deduction or Decimal("0.00")
+            )
+            self._payslips_per_id[slip_id]["monthly_paye"] += components["monthly_paye"]
+            self._payslips_per_id[slip_id]["pensionable_pay"] += components[
+                "pensionable_pay"
+            ]
+            self._payslips_per_id[slip_id]["employee_pension"] += components[
+                "employee_pension"
+            ]
+            self._payslips_per_id[slip_id]["employer_pension"] += components[
+                "employer_pension"
+            ]
+            self._payslips_per_id[slip_id]["adjustments_total"] += components.get(
+                "adjustments_total", Decimal("0.00")
+            )
+        else:
+            self._payslips_per_id[slip_id] = {
+                "gross": components["gross"],
+                "net_pay": components["net_pay"],
+                "other_deduction": other_deduction or Decimal("0.00"),
+                "monthly_paye": components["monthly_paye"],
+                "pensionable_pay": components["pensionable_pay"],
+                "employee_pension": components["employee_pension"],
+                "employer_pension": components["employer_pension"],
+                "adjustments_total": components.get(
+                    "adjustments_total", Decimal("0.00")
+                ),
+            }
+
+        segment = self._payslip_segment_payload(
+            pay_id,
+            slip_id,
+            days_paid,
+            components["gross"],
+            segment_num,
+            components["with_one_off"],
+            components["monthly_paye"],
+            components["pensionable_pay"],
+            components["relief_without_one_off"],
+            pay_calculation,
+            components["annual_tax_without_one_off"],
+            components["annual_gross_without_one_off"],
+            components["annual_taxable_without_one_off"],
+        )
+
+        return segment
+
+    def start_run(
+        self,
+        payslip_service: PayslipService,
+        employee_service: EmployeeService,
+        segment_service: PayslipSegmentService,
+    ):
+        self._run_repo.set_org_id_sync(self._org_id)
+        run_started_at = datetime.now(UTC)
+
+        try:
+            run_with_details = self._run_repo.sync_get_run_with_details(
+                id=self._run_id,
+                organization_id=self._org_id,
+                run_status=PayrollRunStatus.DRAFT,
+                computation_status=ComputationStatus.CALCULATING,
+            )
+
+            if run_with_details:
+                row = run_with_details[0]
+
+                run = row[0]
+                employees: Sequence[Employee] = (
+                    employee_service._get_organization_employees(
+                        run_period=run.period,
+                        organization_id=self._org_id,
+                        is_active=True,
+                    )
+                )
+
+                self._scope_adjustments(row[2])
+                self._scope_one_off_values(row[3])
+
+                run, statutory_rule = row[0], row[1]
+
+                self._send_heartbeat()
+                last_heartbeat_at = datetime.now(UTC)
+
+                for e in employees:
+                    employee_pay = self._get_employee_pay(run.period, e.employee_pay)
+                    employment_periods = self._get_employment_period_days(
+                        run.period, e.employment_periods
+                    )
+
+                    segments = {}
+                    for period, days_paid in employment_periods:
+                        for pay in employee_pay:
+                            if pay.effective_from <= period.start_date:
+                                if pay.version in segments:
+                                    segments[pay.version]["days_paid"] += days_paid
+                                else:
+                                    segments[pay.version] = {
+                                        "pay": pay,
+                                        "days_paid": days_paid,
+                                    }
+
+                    employee_numbers = self.calculate_run(
+                        e.id,
+                        segments,
+                        statutory_rule,
+                        monthrange(run.period.year, run.period.month)[1],
+                    )
+
+                    self._update_summary_counter(
+                        employee_numbers["gross"],
+                        employee_numbers["employee_pension"],
+                        employee_numbers["employer_pension"],
+                        employee_numbers["monthly_paye"],
+                        employee_numbers["other_deduction"],
+                        employee_numbers["net_pay"],
+                    )
+
+                    if datetime.now(UTC) >= last_heartbeat_at + timedelta(
+                        seconds=SETTINGS.RUN_HEARTBEAT_INTERVAL
+                    ):
+                        self._send_heartbeat()
+
+                run.started_at = run_started_at
+                run.ended_at = datetime.now(UTC)
+                run.computation_status = ComputationStatus.CALCULATED
+                run.updated_at = datetime.now(UTC)
+
+                run.run_summary = PayrollRunSummary(
+                    total_payslips=self._total_payslips,
+                    total_gross=self._total_gross,
+                    total_employee_pension=self._total_employee_pension,
+                    total_employer_pension=self._total_employer_pension,
+                    total_paye=self._total_paye,
+                    total_deductions=self._total_deductions,
+                    total_net=self._total_net,
+                ).model_dump(mode="json")
+
+                payslip_service._create_payslips(self._payslips)
+                segment_service._create_payslip_segments(self._segments)
+        except Exception as exc:
+            sentry_sdk.capture_exception(exc)
+            sentry_logger.error(
+                "Error occurred while starting payroll run {run_id}",
+                run_id=self._run_id,
+                details={"org_id": self._org_id},
+            )
+
+            raise
+
+    def calculate_run(
+        self,
+        employee_id: UUID,
+        segments: dict,
+        statutory_rule: StatutoryRule,
+        calendar_days: int,
+    ):
+        bonus, reimbursement = None, None
+        employee_one_off = self._per_employee_one_off_values.get(employee_id)
+
+        if employee_one_off:
+            bonus = employee_one_off.get("bonus")
+            reimbursement = employee_one_off.get("reimbursement")
+
+        adjustments = self._per_employee_adjustments.get(employee_id)
+
+        slip_id = uuid7()
+        for i, s in enumerate(segments.values()):
+            seg_num = i + 1
+            pay: EmployeePay = s["pay"]
+            days_paid: int = s["days_paid"]
+
+            pay_calculation = PayCalculation(
+                pay.basic, pay.housing, pay.transport, pay.other_allowance
+            )
+
+            sent_bonus = bonus if seg_num == 1 else None
+            sent_adjustments = adjustments if seg_num == 1 else None
+            segment = self._compute_segment(
+                pay.id,
+                slip_id,
+                seg_num,
+                days_paid,
+                sent_adjustments,
+                calendar_days,
+                statutory_rule,
+                pay_calculation,
+                bonus=sent_bonus,
+                reimbursement=reimbursement,
+                other_deduction=pay.other_deduction,
+            )
+
+            self._segments.append(segment.model_dump(mode="json"))
+
+        slip = self._payslip_payload(
+            slip_id,
+            self._payslips_per_id[slip_id]["gross"],
+            bonus,
+            self._payslips_per_id[slip_id]["net_pay"],
+            employee_id,
+            self._payslips_per_id[slip_id]["monthly_paye"],
+            reimbursement,
+            self._payslips_per_id[slip_id]["adjustments_total"],
+            pay.other_deduction,
+            self._payslips_per_id[slip_id]["pensionable_pay"],
+            self._payslips_per_id[slip_id]["employee_pension"],
+            self._payslips_per_id[slip_id]["employer_pension"],
+            adjustments,
+        )
+
+        self._payslips.append(slip.model_dump(mode="json"))
+        self._total_payslips += 1
+
+        return {
+            "gross": slip.gross,
+            "net_pay": slip.net_pay,
+            "employee_pension": slip.employee_pension,
+            "employer_pension": slip.employer_pension,
+            "monthly_paye": slip.monthly_paye,
+            "other_deduction": slip.other_deduction or Decimal("0.00"),
+        }
+
+    def update_run_status(self, computation_status: ComputationStatus):
+        self._run_repo._update_run_status(
+            self._org_id, self._run_id, computation_status
+        )

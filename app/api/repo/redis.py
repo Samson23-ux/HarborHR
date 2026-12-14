@@ -111,8 +111,8 @@ class RedisRepository:
     async def delete_key(self, key: str):
         await self._async_redis.delete(key)
 
-    def get_idempotency_key(self, key: str) -> bytes | str | None:
+    def get_key_sync(self, key: str) -> bytes | str | None:
         return self._sync_redis.get(key)
 
-    def mark_idempotency_key(self, key: str, value: str, ttl: int):
+    def set_key_sync(self, key: str, value: str, ttl: int):
         self._sync_redis.set(key, value, ex=ttl)

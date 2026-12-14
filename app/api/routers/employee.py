@@ -9,6 +9,7 @@ from app.api.schemas.employee import (
     EmployeeListQuery,
     EmployeePay,
     EmployeePayResponse,
+    EmployeePayVoid,
     EmployeeResponse,
     EmployeeResponseWithDetails,
     EmployeeSearchQuery,
@@ -176,6 +177,34 @@ async def create_employee_pay(
     )
     return SuccessResponse(
         message="Employee pay created successfully", data=employee_pay_response
+    )
+
+
+@router.post(
+    "/employees/{id}/pay/{pay_id}/void",
+    status_code=200,
+    description="Void a pay record for an employee",
+    response_model=SuccessResponse[EmployeePayResponse],
+    dependencies=[write_limiter],
+)
+async def void_employee_pay(
+    request: Request,
+    id: UUID,
+    pay_id: UUID,
+    employee_pay_void: EmployeePayVoid,
+    curr_user: Annotated[
+        User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
+    ],
+    employee_service: EmployeeServiceDep,
+    uow: UnitOfWorkRepo,
+):
+    employee_pay_response: EmployeePayResponse = (
+        await employee_service.void_employee_pay(
+            curr_user, id, pay_id, employee_pay_void, uow
+        )
+    )
+    return SuccessResponse(
+        message="Employee pay voided successfully", data=employee_pay_response
     )
 
 

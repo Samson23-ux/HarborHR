@@ -14,6 +14,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.api.models.base import Base
@@ -55,6 +56,7 @@ class Payslip(Base):
     )
     monthly_paye: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
     net_pay: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
+    adjustments: Mapped[list[dict] | None] = mapped_column(JSONB)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
@@ -109,14 +111,14 @@ class PayslipSegment(Base):
     pensionable_pay: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
     annual_gross: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
     relief: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
-    annual_taxable_without_bonus: Mapped[Decimal] = mapped_column(
+    annual_taxable_without_one_off: Mapped[Decimal] = mapped_column(
         Numeric(precision=14, scale=2)
     )
-    annual_taxable_with_bonus: Mapped[Decimal | None] = mapped_column(
+    annual_taxable_with_one_off: Mapped[Decimal | None] = mapped_column(
         Numeric(precision=14, scale=2)
     )
     annual_tax: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
-    bonus_tax: Mapped[Decimal | None] = mapped_column(Numeric(precision=14, scale=2))
+    one_off_tax: Mapped[Decimal | None] = mapped_column(Numeric(precision=14, scale=2))
     monthly_paye: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)

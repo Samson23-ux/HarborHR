@@ -17,6 +17,7 @@ from sqlalchemy import (
     Numeric,
     PrimaryKeyConstraint,
     String,
+    Text,
     UniqueConstraint,
     literal_column,
     text,
@@ -75,9 +76,19 @@ class Employee(Base):
 
     role: Mapped[Role] = relationship("Role", viewonly=True)
     employment_periods: Mapped[list[EmploymentPeriod]] = relationship(
-        "EmploymentPeriod", viewonly=True
+        "EmploymentPeriod",
+        viewonly=True,
+        order_by=(
+            "desc(EmploymentPeriod.start_date), "
+            "desc(EmploymentPeriod.end_date), "
+            "desc(EmploymentPeriod.id)"
+        ),
     )
-    employee_pay: Mapped[list[EmployeePay]] = relationship("EmployeePay", viewonly=True)
+    employee_pay: Mapped[list[EmployeePay]] = relationship(
+        "EmployeePay",
+        viewonly=True,
+        order_by="desc(EmployeePay.effective_from), desc(EmployeePay.version)",
+    )
 
 
 class EmploymentPeriod(Base):
@@ -109,6 +120,7 @@ class EmploymentPeriod(Base):
     __table_args__ = (
         PrimaryKeyConstraint("id", name="employment_periods_pk"),
         Index("idx_employment_periods_org_id", "organization_id"),
+        Index("idx_employment_period_sort", "start_date", "end_date", "id"),
         CheckConstraint(
             "end_date IS NULL OR end_date >= start_date", name="ck_employment_period"
         ),
@@ -157,6 +169,12 @@ class EmployeePay(Base):
         UUID,
         ForeignKey("users.id", name="employee_pay_created_by_fk", ondelete="RESTRICT"),
     )
+    voided_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("users.id", name="employee_pay_voided_by_fk", ondelete="RESTRICT"),
+    )
+    voided_reason: Mapped[str | None] = mapped_column(Text)
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
@@ -164,6 +182,7 @@ class EmployeePay(Base):
     __table_args__ = (
         PrimaryKeyConstraint("id", name="employee_pay_pk"),
         Index("idx_employee_pay_org_id", "organization_id"),
+        Index("idx_employee_pay_sort", "effective_from", "version"),
         UniqueConstraint("employee_id", "version", name="pay_version_unique"),
         UniqueConstraint(
             "employee_id", "effective_from", name="pay_effective_from_unique"

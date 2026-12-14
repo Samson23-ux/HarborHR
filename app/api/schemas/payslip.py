@@ -11,14 +11,8 @@ SORT_FIELDS = Literal["created_at", "-created_at", "updated_at", "-updated_at"]
 
 
 class PayslipBase(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, str_strip_whitespace=True)
 
-
-class PayslipListQuery(ListQuery):
-    sort: SORT_FIELDS = "-created_at"
-
-
-class PayslipResponse(PayslipBase):
     id: UUID
     organization_id: UUID
     payroll_run_id: UUID
@@ -33,16 +27,25 @@ class PayslipResponse(PayslipBase):
     other_deduction: Decimal | None = None
     monthly_paye: Decimal
     net_pay: Decimal
+    adjustments: list[dict] | None = None
+
+
+class PayslipListQuery(ListQuery):
+    sort: SORT_FIELDS = "-created_at"
+
+
+class PayslipInDb(PayslipBase):
+    pass
+
+
+class PayslipResponse(PayslipBase):
     updated_at: datetime | None = None
     created_at: datetime
 
 
 class PayslipSegmentBase(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, str_strip_whitespace=True)
 
-
-class PayslipSegmentResponse(PayslipSegmentBase):
-    id: UUID
     organization_id: UUID
     payslip_id: UUID
     segment_num: int
@@ -56,11 +59,19 @@ class PayslipSegmentResponse(PayslipSegmentBase):
     pensionable_pay: Decimal
     annual_gross: Decimal
     relief: Decimal
-    annual_taxable_without_bonus: Decimal
-    annual_taxable_with_bonus: Decimal | None = None
+    annual_taxable_without_one_off: Decimal
+    annual_taxable_with_one_off: Decimal | None = None
     annual_tax: Decimal | None = None
-    bonus_tax: Decimal | None = None
+    one_off_tax: Decimal | None = None
     monthly_paye: Decimal
+
+
+class PayslipSegmentInDb(PayslipSegmentBase):
+    pass
+
+
+class PayslipSegmentResponse(PayslipSegmentBase):
+    id: UUID
     created_at: datetime
 
 

@@ -33,8 +33,7 @@ def _full_month_annual_tax(
     calc: PayCalculation, calendar_days: int, bonus: Decimal | None = None
 ):
     """R-40 to R-43 on unprorated amounts, optionally with a bonus added to AG (R-46)"""
-    month_gross = calc.calculate_gross(calendar_days, calendar_days)
-    annual_gross = calc.calculate_annual_gross(month_gross, bonus)
+    annual_gross = calc.calculate_annual_gross(bonus)
 
     pensionable = calc.calculate_pensionable_pay(calendar_days, calendar_days)
     employee_pension = calc.calculate_pension(pensionable, EMPLOYEE_PENSION_RATE)
@@ -56,7 +55,7 @@ class TestPayCalculation:
         """Example 1 — R-10, R-30, R-31, R-40, R-41, R-42, R-43, R-44, R-50"""
         days_paid, calendar_days = 31, 31  # 2026-05
 
-        gross = calc.calculate_gross(days_paid, calendar_days)
+        gross, _ = calc.calculate_gross(days_paid, calendar_days)
         pensionable = calc.calculate_pensionable_pay(days_paid, calendar_days)
         employee_pension = calc.calculate_pension(pensionable, EMPLOYEE_PENSION_RATE)
         employer_pension = calc.calculate_pension(pensionable, EMPLOYER_PENSION_RATE)
@@ -82,7 +81,7 @@ class TestPayCalculation:
         """Example 2 — R-20, R-21, R-30, R-31, R-44, R-50"""
         days_paid, calendar_days = 20, 30  # 2026-06, hired 2026-06-11
 
-        gross = calc.calculate_gross(days_paid, calendar_days)
+        gross, _ = calc.calculate_gross(days_paid, calendar_days)
         pensionable = calc.calculate_pensionable_pay(days_paid, calendar_days)
         employee_pension = calc.calculate_pension(pensionable, EMPLOYEE_PENSION_RATE)
         employer_pension = calc.calculate_pension(pensionable, EMPLOYER_PENSION_RATE)
@@ -104,7 +103,7 @@ class TestPayCalculation:
         days_paid, calendar_days = 31, 31  # 2026-08
         bonus = Decimal("500000.00")
 
-        gross = calc.calculate_gross(days_paid, calendar_days) + bonus
+        gross, _ = calc.calculate_gross(days_paid, calendar_days, bonus)
         pensionable = calc.calculate_pensionable_pay(days_paid, calendar_days)
         employee_pension = calc.calculate_pension(pensionable, EMPLOYEE_PENSION_RATE)
 
@@ -133,7 +132,7 @@ class TestPayCalculation:
         """Example 3 — R-11, R-30, R-41, R-46, R-50"""
         days_paid_s_1, days_paid_s_2, calendar_days = 15, 16, 31
 
-        gross_s_1 = calc.calculate_gross(days_paid_s_1, calendar_days)
+        gross_s_1, _ = calc.calculate_gross(days_paid_s_1, calendar_days)
         pensionable_s_1 = calc.calculate_pensionable_pay(days_paid_s_1, calendar_days)
         annual_gross_s_1, relief_s_1, annual_taxable_s_1, annual_tax_s_1 = (
             _full_month_annual_tax(calc, calendar_days)
@@ -141,7 +140,7 @@ class TestPayCalculation:
 
         calc.basic = Decimal("360000.00")
 
-        gross_s_2 = calc.calculate_gross(days_paid_s_2, calendar_days)
+        gross_s_2, _ = calc.calculate_gross(days_paid_s_2, calendar_days)
         pensionable_s_2 = calc.calculate_pensionable_pay(days_paid_s_2, calendar_days)
         annual_gross_s_2, relief_s_2, annual_taxable_s_2, annual_tax_s_2 = (
             _full_month_annual_tax(calc, calendar_days)

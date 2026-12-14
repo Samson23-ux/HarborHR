@@ -43,6 +43,7 @@ class PayrollRun(Base):
             ondelete="RESTRICT",
         ),
     )
+    run_summary: Mapped[dict | None] = mapped_column(JSONB)
     run_status: Mapped[PayrollRunStatus] = mapped_column(
         Enum(PayrollRunStatus, values_callable=lambda e: [m.value for m in e]),
         default=PayrollRunStatus.DRAFT,
@@ -100,7 +101,6 @@ class RunOneOffValue(Base):
     reimbursement: Mapped[Decimal | None] = mapped_column(
         Numeric(precision=14, scale=2)
     )
-    run_summary: Mapped[dict | None] = mapped_column(JSONB)
     created_by: Mapped[uuid.UUID] = mapped_column(
         UUID,
         ForeignKey("users.id", name="run_one_off_created_by_fk", ondelete="RESTRICT"),

@@ -193,6 +193,22 @@ class EmployeePayExistsError(AppException):
         self.effective_from = effective_from
 
 
+class InvalidEmployeePayEffectiveFromError(AppException):
+    """The pay effective_from is not valid for the employee or organization"""
+
+    def __init__(self, reason: str):
+        super().__init__(ErrorCode.INVALID_EMPLOYEE_PAY_EFFECTIVE_FROM)
+        self.reason = reason
+
+
+class EmployeePayVoidNotAllowedError(AppException):
+    """The pay record cannot be voided"""
+
+    def __init__(self, reason: str):
+        super().__init__(ErrorCode.EMPLOYEE_PAY_VOID_NOT_ALLOWED)
+        self.reason = reason
+
+
 class PayrollRunPeriodConflictError(AppException):
     """A non-cancelled run already exists for the requested period"""
 

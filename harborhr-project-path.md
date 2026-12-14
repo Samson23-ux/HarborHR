@@ -118,6 +118,10 @@ Every rule must be covered by at least one test that references its ID.
 - **R-22:** Compensation changing mid-month splits the month into segments at the effective date. Each segment is prorated separately with its own amounts, and the rounded segment lines are summed.
 - **R-23:** Period boundaries use the **Africa/Lagos** timezone.
 - **R-24:** Employees with no employment days inside the period are not included in the run.
+- **D-24:** a segment is one pay version within the month. Its days paid are all employed days under that version, even across two employment periods. Each pay version is prorated and taxed once.
+- **D-25:** a new pay version's `effective_from` cannot fall in or before a period with an approved or paid run. Correct those periods with adjustments (R-80).
+- **D-26:** a pay version with a wrong amount or `effective_from` can be **voided** (Officer or Admin, reason required) only while its `effective_from` is after the latest approved or paid period. Voided rows stay in the table (`voided_at`, `voided_by`, `void_reason`), are ignored when matching pay to days, and the void is logged in `employee_log`. After approval, corrections use adjustments.
+- **Pay coverage:** the earliest pay version's `effective_from` must be ≤ the first employment period's start, so every employed day has a rate. On any day, the pay in force is the version with the latest `effective_from` ≤ that day.
 
 ### 4.4 Pension
 - **R-30:** Employee pension = 8% × the period's pensionable pay (the sum of the rounded, prorated basic + housing + transport lines across **all** segments, plus pensionable adjustments, see D-20). Rounded once.
@@ -632,7 +636,7 @@ A nightly batch job deletes expired keys to prevent bloat. Correctness never dep
 ### 6.7 Calculation order (per employee)
 All calculation functions are **pure**: no database access. The service layer gathers inputs, calls them, and persists the results.
 
-1. **Segments and proration.** Find days paid from employment periods (supports multiple periods per month, D-05) within the Africa/Lagos period boundaries. Split at pay effective dates. For each segment, prorate each recurring component (monthly × days ÷ calendar days) and round each line once (R-21, R-22).
+1. **Segments and proration.** Find days paid from employment periods (supports multiple periods per month, D-05) within the Africa/Lagos period boundaries. Group the employed days by the pay version in force on each day (latest `effective_from` ≤ that day): one segment per pay version, with days paid = all employed days under it, even across two employment periods (D-24). For each segment, prorate each recurring component (monthly × days ÷ calendar days) and round each line once (R-21, R-22).
 2. **Segment earnings.** Segment gross = basic + housing + transport + other_allowance (rounded lines). Segment pensionable = basic + housing + transport.
 3. **One-offs and adjustments.** Add bonus (taxable, not pensionable) and reimbursement (not taxable). Add pending adjustments by component type (D-20, R-82): never prorated, never annualized. Taxable adjustments join the bonus in the difference method, and pensionable ones join pensionable pay. In a split month, all of these attach to the **latest** segment (D-16).
 4. **Month gross** = sum of rounded segment gross + bonus + taxable earning adjustments.

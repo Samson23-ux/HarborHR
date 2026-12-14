@@ -17,7 +17,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.api.models.base import Base
-from app.core.enum import AdjustmentComponent, AdjustmentStatus
+from app.core.enum import AdjustmentComponent, AdjustmentStatus, AdjustmentType
 
 
 class Adjustment(Base):
@@ -45,6 +45,9 @@ class Adjustment(Base):
         ForeignKey(
             "payroll_run.id", name="adjustment_applied_in_run_fk", ondelete="RESTRICT"
         ),
+    )
+    adjustment_type: Mapped[AdjustmentType] = mapped_column(
+        Enum(AdjustmentType, values_callable=lambda e: [m.value for m in e])
     )
     component_type: Mapped[AdjustmentComponent] = mapped_column(
         Enum(AdjustmentComponent, values_callable=lambda e: [m.value for m in e]),

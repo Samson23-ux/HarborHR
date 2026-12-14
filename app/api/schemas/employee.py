@@ -66,6 +66,10 @@ class EmployeePayInDb(EmployeePay):
     created_by: UUID
 
 
+class EmployeePayVoid(Base):
+    reason: str = Field(..., min_length=1, max_length=500)
+
+
 class EmployeeBase(Base):
     first_name: str = Field(..., max_length=128)
     last_name: str = Field(..., max_length=128)
@@ -114,6 +118,9 @@ class EmployeePayResponse(Base):
     version: int
     effective_from: date
     created_by: UUID
+    voided_by: UUID | None = None
+    voided_reason: str | None = None
+    voided_at: datetime | None = None
     created_at: datetime
 
 

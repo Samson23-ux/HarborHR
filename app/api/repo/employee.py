@@ -1,8 +1,11 @@
-from sqlalchemy import or_, select
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import selectinload
+from collections.abc import Sequence
+from datetime import date
 
-from app.api.models.employee import Employee, EmployeeLog
+from sqlalchemy import extract, or_, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import joinedload, selectinload
+
+from app.api.models.employee import Employee, EmployeeLog, EmployeePay, EmploymentPeriod
 from app.api.repo.base import BaseRepository
 from app.api.schemas.employee import Base as EmployeeBase
 from app.api.schemas.employee import (
@@ -11,7 +14,10 @@ from app.api.schemas.employee import (
     EmployeeSearchQuery,
 )
 from app.api.schemas.log import LogBase
+from app.core.config import get_settings
 from app.utils import parse_iso_datetime
+
+SETTINGS = get_settings()
 
 
 class EmployeeRepository(BaseRepository[EmployeeBase, Employee]):
@@ -97,11 +103,11 @@ class EmployeeRepository(BaseRepository[EmployeeBase, Employee]):
 
         if list_query.details:
             stmt = stmt.options(
-                selectinload(self.model.employment_periods),
-                selectinload(self.model.employee_pay),
+                joinedload(self.model.employment_periods),
+                joinedload(self.model.employee_pay),
             )
 
-        return await self.sort_and_paginate(stmt, list_query)
+        return await self.sort_and_paginate(stmt, list_query, is_join=True)
 
     async def get_employee(self, details: bool = False, **filters) -> Employee | None:
         filter_conditions = self._get_filters(**filters)
@@ -138,6 +144,39 @@ class EmployeeRepository(BaseRepository[EmployeeBase, Employee]):
         )
 
         return await self.sort_and_paginate(stmt, list_query)
+
+    def get_organization_employees(
+        self, run_period: date, **filters
+    ) -> Sequence[Employee]:
+        stmt = (
+            select(self.model)
+            .where(*self._get_filters(**filters))
+            .options(
+                joinedload(
+                    self.model.employment_periods.and_(
+                        extract("month", EmploymentPeriod.start_date)
+                        <= run_period.month,
+                        or_(
+                            EmploymentPeriod.end_date.is_(None),
+                            extract("month", EmploymentPeriod.end_date)
+                            >= run_period.month,
+                        ),
+                    )
+                )
+            )
+            .options(
+                joinedload(
+                    self.model.employee_pay.and_(
+                        EmployeePay.voided_at.is_(None),
+                        extract("month", EmployeePay.effective_from)
+                        <= run_period.month,
+                    )
+                )
+            )
+        )
+
+        res = self.sync_session.execute(stmt)
+        return res.unique().scalars().all()
 
 
 class EmployeeLogRepository(BaseRepository[LogBase, EmployeeLog]):

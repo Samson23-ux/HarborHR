@@ -87,6 +87,8 @@ class Settings(BaseSettings):
     DEFAULT_TIMEZONE: str = "Africa/Lagos"
     IDEMPOTENCY_EXPIRES_AT: int = 24
     IDEMPOTENCY_REQUEST_SECRET: str
+    RUN_MAX_QUEUE_WAIT: float = 3.25
+    RUN_HEARTBEAT_INTERVAL: int = 15
 
 
 @lru_cache(maxsize=1)

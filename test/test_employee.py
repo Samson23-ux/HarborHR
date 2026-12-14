@@ -1,17 +1,45 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from uuid import uuid4, uuid7
 
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.core.enum import ErrorCode
+from app.api.models.payroll_run import PayrollRun
+from app.core.enum import ComputationStatus, ErrorCode, PayrollRunStatus
 from test.conftest import (
     _login_user,
     add_employee_to_db,
     add_employment_period_to_db,
     add_pay_to_db,
+    add_statutory_rule_to_db,
 )
+
+
+async def _add_run_to_db(
+    session_maker: async_sessionmaker,
+    user: dict,
+    *,
+    period: date,
+    run_status: PayrollRunStatus,
+) -> dict:
+    rule = await add_statutory_rule_to_db(session_maker, user["id"], period)
+    run = {
+        "id": uuid7(),
+        "organization_id": user["organization_id"],
+        "period": period,
+        "statutory_rule_id": rule["id"],
+        "run_status": run_status,
+        "computation_status": ComputationStatus.CALCULATED,
+        "started_at": datetime.now(UTC),
+        "last_enqueued_at": datetime.now(UTC),
+    }
+
+    async with session_maker() as session:
+        session.add(PayrollRun(**run))
+        await session.commit()
+
+    return run
 
 
 def _employee_payload(organization_id, **overrides) -> dict:
@@ -369,6 +397,95 @@ class TestEmployeePay:
         )
 
         assert res.status_code == 422
+
+
+class TestEmployeePayVoid:
+    @pytest.mark.asyncio
+    async def test_void_pay_when_latest_run_is_draft(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        employee = await add_employee_to_db(session_maker, user["organization_id"])
+        pay = await add_pay_to_db(
+            session_maker, employee, user["id"], date(2024, 1, 15)
+        )
+
+        await _add_run_to_db(
+            session_maker, user, period=date(2024, 1, 1), run_status=PayrollRunStatus.DRAFT
+        )
+
+        res = await async_client.post(
+            f"/employees/{employee['id']}/pay/{pay['id']}/void",
+            headers=await _login_user(async_client, user),
+            json={"reason": "Entered in error"},
+        )
+
+        assert res.status_code == 200
+        data = res.json()["data"]
+        assert data["voided_by"] == str(user["id"])
+        assert data["voided_reason"] == "Entered in error"
+        assert data["voided_at"] is not None
+
+    @pytest.mark.asyncio
+    async def test_void_pay_when_latest_run_is_approved_not_allowed(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        employee = await add_employee_to_db(session_maker, user["organization_id"])
+        pay = await add_pay_to_db(
+            session_maker, employee, user["id"], date(2024, 1, 15)
+        )
+
+        await _add_run_to_db(
+            session_maker,
+            user,
+            period=date(2024, 1, 1),
+            run_status=PayrollRunStatus.APPROVED,
+        )
+
+        res = await async_client.post(
+            f"/employees/{employee['id']}/pay/{pay['id']}/void",
+            headers=await _login_user(async_client, user),
+            json={"reason": "Entered in error"},
+        )
+
+        assert res.status_code == 409
+        assert res.json()["error"]["code"] == ErrorCode.EMPLOYEE_PAY_VOID_NOT_ALLOWED
+
+    @pytest.mark.asyncio
+    async def test_void_pay_after_approved_run_period_is_allowed(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+        admin_user,
+    ):
+        user = await admin_user(uuid7())
+        employee = await add_employee_to_db(session_maker, user["organization_id"])
+        pay = await add_pay_to_db(
+            session_maker, employee, user["id"], date(2024, 3, 15)
+        )
+
+        await _add_run_to_db(
+            session_maker,
+            user,
+            period=date(2024, 1, 1),
+            run_status=PayrollRunStatus.APPROVED,
+        )
+
+        res = await async_client.post(
+            f"/employees/{employee['id']}/pay/{pay['id']}/void",
+            headers=await _login_user(async_client, user),
+            json={"reason": "Entered in error"},
+        )
+
+        assert res.status_code == 200
+        assert res.json()["data"]["voided_at"] is not None
 
 
 class TestEmploymentPeriod:

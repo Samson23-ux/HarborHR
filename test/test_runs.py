@@ -1,11 +1,13 @@
 import asyncio
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 from uuid import uuid4, uuid7
 from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+import pytest_asyncio
 from asgi_lifespan import LifespanManager
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
@@ -28,6 +30,7 @@ from app.core.enum import (
 from app.database.session import get_session
 from app.deps import get_redis_client, read_limiter, write_limiter
 from app.main import app
+from app.worker.tasks.run import calculate_run
 from test.conftest import (
     _login_user,
     _no_rate_limit,
@@ -44,7 +47,6 @@ _CURRENT_SESSION: ContextVar = ContextVar("current_session")
 
 async def _get_context_session():
     yield _CURRENT_SESSION.get()
-
 
 
 def _headers(idempotency_key: str | None = None) -> dict[str, str]:
@@ -105,9 +107,7 @@ async def _add_participant_to_db(
     return participant
 
 
-async def _get_run(
-    session_maker: async_sessionmaker, run_id
-) -> PayrollRun | None:
+async def _get_run(session_maker: async_sessionmaker, run_id) -> PayrollRun | None:
     async with session_maker() as session:
         return await session.scalar(select(PayrollRun).where(PayrollRun.id == run_id))
 
@@ -158,6 +158,12 @@ async def _cleanup_committed(engine: AsyncEngine, org_id, user_id):
         await conn.commit()
 
 
+@pytest_asyncio.fixture
+async def mock_task_event():
+    with patch.object(calculate_run, "apply_async") as task:
+        yield task
+
+
 class TestStartRun:
     @pytest.mark.asyncio
     async def test_start_run(
@@ -166,6 +172,7 @@ class TestStartRun:
         session_maker: async_sessionmaker,
         admin_user,
         mock_log_event,
+        mock_task_event,
     ):
         user = await admin_user(uuid7())
         employee = await add_employee_to_db(session_maker, user["organization_id"])
@@ -208,6 +215,7 @@ class TestStartRun:
         assert one_offs[0].employee_id == employee["id"]
 
         assert mock_log_event.call_count == 2
+        mock_task_event.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_start_run_replays_idempotent_response(
@@ -215,6 +223,7 @@ class TestStartRun:
         async_client: httpx.AsyncClient,
         session_maker: async_sessionmaker,
         admin_user,
+        mock_task_event,
     ):
         user = await admin_user(uuid7())
         await add_statutory_rule_to_db(
@@ -232,6 +241,8 @@ class TestStartRun:
         assert second.status_code == 202
         assert first.json()["data"]["id"] == second.json()["data"]["id"]
 
+        assert mock_task_event.call_count == 1
+
         async with session_maker() as session:
             res = await session.execute(
                 select(PayrollRun).where(
@@ -246,6 +257,7 @@ class TestStartRun:
         async_client: httpx.AsyncClient,
         session_maker: async_sessionmaker,
         admin_user,
+        mock_task_event,
     ):
         user = await admin_user(uuid7())
         rule = await add_statutory_rule_to_db(
@@ -269,6 +281,7 @@ class TestStartRun:
 
         assert res.status_code == 409
         assert res.json()["error"]["code"] == ErrorCode.PREVIOUS_RUN_OPEN
+        assert mock_task_event.call_count == 0
 
     @pytest.mark.asyncio
     async def test_start_run_when_period_already_exists(
@@ -276,6 +289,7 @@ class TestStartRun:
         async_client: httpx.AsyncClient,
         session_maker: async_sessionmaker,
         admin_user,
+        mock_task_event,
     ):
         user = await admin_user(uuid7())
         rule = await add_statutory_rule_to_db(
@@ -294,6 +308,7 @@ class TestStartRun:
 
         assert res.status_code == 409
         assert res.json()["error"]["code"] == ErrorCode.RUN_PERIOD_CONFLICT
+        assert mock_task_event.call_count == 0
 
     @pytest.mark.asyncio
     async def test_start_run_with_unknown_employee(
@@ -301,6 +316,7 @@ class TestStartRun:
         async_client: httpx.AsyncClient,
         session_maker: async_sessionmaker,
         admin_user,
+        mock_task_event,
     ):
         user = await admin_user(uuid7())
         await add_statutory_rule_to_db(
@@ -322,10 +338,11 @@ class TestStartRun:
 
         assert res.status_code == 404
         assert res.json()["error"]["code"] == ErrorCode.NOT_FOUND
+        assert mock_task_event.call_count == 0
 
     @pytest.mark.asyncio
     async def test_start_run_forbidden_for_staff(
-        self, async_client: httpx.AsyncClient, session_maker: async_sessionmaker
+        self, async_client: httpx.AsyncClient, session_maker: async_sessionmaker, mock_task_event,
     ):
         org_id = uuid7()
         user = await add_user(org_id, session_maker, role_key="staff")
@@ -341,6 +358,7 @@ class TestStartRun:
 
         assert res.status_code == 403
         assert res.json()["error"]["code"] == ErrorCode.NOT_PERMITTED
+        assert mock_task_event.call_count == 0
 
 
 class TestIdempotency:
@@ -472,19 +490,27 @@ class TestIdempotency:
 
                 async with async_engine.connect() as conn:
                     runs = (
-                        await conn.execute(
-                            select(PayrollRun).where(
-                                PayrollRun.organization_id == org_id
+                        (
+                            await conn.execute(
+                                select(PayrollRun).where(
+                                    PayrollRun.organization_id == org_id
+                                )
                             )
                         )
-                    ).scalars().all()
+                        .scalars()
+                        .all()
+                    )
                     participants = (
-                        await conn.execute(
-                            select(RunParticipant).where(
-                                RunParticipant.organization_id == org_id
+                        (
+                            await conn.execute(
+                                select(RunParticipant).where(
+                                    RunParticipant.organization_id == org_id
+                                )
                             )
                         )
-                    ).scalars().all()
+                        .scalars()
+                        .all()
+                    )
 
                 assert len(runs) == 1
                 assert len(participants) == 1
@@ -552,9 +578,7 @@ class TestGetRuns:
         assert res.json()["data"]["id"] == str(run["id"])
 
     @pytest.mark.asyncio
-    async def test_get_run_not_found(
-        self, async_client: httpx.AsyncClient, admin_user
-    ):
+    async def test_get_run_not_found(self, async_client: httpx.AsyncClient, admin_user):
         user = await admin_user(uuid7())
 
         res = await async_client.get(
@@ -590,6 +614,7 @@ class TestRecalculateRun:
         async_client: httpx.AsyncClient,
         session_maker: async_sessionmaker,
         admin_user,
+        mock_task_event,
     ):
         user = await admin_user(uuid7())
         rule = await add_statutory_rule_to_db(
@@ -618,6 +643,7 @@ class TestRecalculateRun:
 
         participants = await _get_participants(session_maker, run["id"])
         assert [p.action for p in participants] == [ParticipantAction.RECALCULATED]
+        mock_task_event.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_recalculate_non_draft_run(
@@ -625,6 +651,7 @@ class TestRecalculateRun:
         async_client: httpx.AsyncClient,
         session_maker: async_sessionmaker,
         admin_user,
+        mock_task_event,
     ):
         user = await admin_user(uuid7())
         run = await _add_run_to_db(
@@ -642,10 +669,11 @@ class TestRecalculateRun:
 
         assert res.status_code == 409
         assert res.json()["error"]["code"] == ErrorCode.RUN_STATE_STALE
+        assert mock_task_event.call_count == 0
 
     @pytest.mark.asyncio
     async def test_recalculate_unknown_run(
-        self, async_client: httpx.AsyncClient, admin_user
+        self, async_client: httpx.AsyncClient, admin_user, mock_task_event
     ):
         user = await admin_user(uuid7())
 
@@ -660,6 +688,7 @@ class TestRecalculateRun:
 
         assert res.status_code == 404
         assert res.json()["error"]["code"] == ErrorCode.NOT_FOUND
+        assert mock_task_event.call_count == 0
 
 
 class TestRunTransitions:
@@ -972,5 +1001,3 @@ class TestRunParticipants:
 
         assert res.status_code == 404
         assert res.json()["error"]["code"] == ErrorCode.NOT_FOUND
-
-

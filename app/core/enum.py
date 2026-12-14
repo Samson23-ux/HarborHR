@@ -78,6 +78,11 @@ class AppLog(StrEnum):
     RUN_STATE_LOG = "run_state_log"
 
 
+class AdjustmentType(StrEnum):
+    INCREMENT = "increment"
+    DECREMENT = "decrement"
+
+
 class ErrorCode(StrEnum):
     """Machine-readable error codes returned to clients. Single source of truth."""
 
@@ -127,6 +132,8 @@ class ErrorCode(StrEnum):
     # Employee
     EMPLOYEE_EXISTS = "EMPLOYEE_EXISTS"
     EMPLOYEE_PAY_EXISTS = "EMPLOYEE_PAY_EXISTS"
+    EMPLOYEE_PAY_VOID_NOT_ALLOWED = "EMPLOYEE_PAY_VOID_NOT_ALLOWED"
+    INVALID_EMPLOYEE_PAY_EFFECTIVE_FROM = "INVALID_EMPLOYEE_PAY_EFFECTIVE_FROM"
     INVALID_EMPLOYMENT_PERIOD = "INVALID_EMPLOYMENT_PERIOD"
     ACTIVE_EMPLOYMENT_PERIOD = "ACTIVE_EMPLOYMENT_PERIOD"
 

@@ -1,5 +1,6 @@
 import psycopg2
 from celery.exceptions import Reject
+from sqlalchemy.orm import Session
 
 from app.api.repo.employee import EmployeeLogRepository
 from app.api.repo.redis import RedisRepository
@@ -26,19 +27,19 @@ LOG_EVENT = {
 
 @celery_app.task(base=BaseTaskWithFailure, bind=True)
 def log_event(self, payload: dict):
+    session: Session = get_db_session()
+    redis = RedisRepository(sync_redis=get_redis_client())
+
     try:
-        session = get_db_session()
-        redis = RedisRepository(sync_redis=get_redis_client())
+        key: str = f"idempotency:log:{self.request.id}"
 
-        key: str = f"idempotency:{self.request.id}"
-
-        if not redis.get_idempotency_key(key):
+        if not redis.get_key_sync(key):
             service, repo, attr = LOG_EVENT[payload["event"]]
             func = getattr(service(repo=repo(sync_session=session)), attr)
 
             func(payload["data"])
 
-            redis.mark_idempotency_key(key)
+            redis.set_key_sync(key, "1", SETTINGS.IDEMPOTENCY_KEY_TTL)
     except (
         psycopg2.OperationalError,
         psycopg2.InterfaceError,
@@ -53,3 +54,5 @@ def log_event(self, payload: dict):
             raise Reject(exc, requeue=False)
     except Exception as exc:  # noqa: BLE001
         raise Reject(exc, requeue=False)
+    finally:
+        session.close()

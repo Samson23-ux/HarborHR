@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import insert, select
 from sqlalchemy.orm import selectinload
 
 from app.api.models.payslip import Payslip, PayslipSegment
@@ -78,6 +78,9 @@ class PayslipRepository(BaseRepository[PayslipBase, Payslip]):
 
         return self.sort_and_paginate(stmt, list_query)
 
+    def _create_payslips(self, slips: list[dict]):
+        self.sync_session.execute(insert(self.model, slips))
+
 
 class PayslipSegmentRepository(BaseRepository[PayslipSegmentBase, PayslipSegment]):
     model = PayslipSegment
@@ -104,3 +107,6 @@ class PayslipSegmentRepository(BaseRepository[PayslipSegmentBase, PayslipSegment
 
     def _parse_cursor_value(self, val):
         return super()._parse_cursor_value(val)
+
+    def _create_payslip_segments(self, segments: list[dict]):
+        self.sync_session.execute(insert(self.model, segments))

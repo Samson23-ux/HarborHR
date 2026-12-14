@@ -158,7 +158,9 @@ class BaseRepository[Entity: BaseModel, SqlAlchemyModel: Base](ABC):
         ):
             return
 
-    async def sort_and_paginate(self, stmt: Select, list_query: ListQuery) -> dict:
+    async def sort_and_paginate(
+        self, stmt: Select, list_query: ListQuery, *, is_join: bool = False
+    ) -> dict:
         # sort is a field name, prefixed with "-" for descending (e.g. "-created_at")
         order, sort = self._parse_sort(list_query.sort)
         sort_fields, sort_column, sort_field = self._get_sort_fields(sort)
@@ -207,7 +209,11 @@ class BaseRepository[Entity: BaseModel, SqlAlchemyModel: Base](ABC):
             )
 
         res = await self.async_session.execute(stmt)
-        records = res.scalars().all()
+
+        if is_join:
+            records = res.unique().scalars().all()
+        else:
+            records = res.scalars().all()
 
         has_more: bool = len(records) > list_query.limit
 

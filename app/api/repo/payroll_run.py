@@ -1,9 +1,10 @@
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.api.models.adjustment import Adjustment
@@ -18,7 +19,7 @@ from app.api.schemas.payroll_run import (
     RunOneOffValueInDb,
 )
 from app.core.config import get_settings
-from app.core.enum import PayrollRunStatus
+from app.core.enum import ComputationStatus, PayrollRunStatus
 from app.utils import parse_iso_datetime
 
 SETTINGS = get_settings()
@@ -94,6 +95,24 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
 
         return is_valid, val
 
+    async def get_latest_finalized_run(
+        self, organization_id: UUID
+    ) -> PayrollRun | None:
+        stmt = (
+            select(self.model)
+            .where(
+                self.model.organization_id == organization_id,
+                self.model.run_status.in_(
+                    [PayrollRunStatus.APPROVED, PayrollRunStatus.PAID]
+                ),
+            )
+            .order_by(self.model.period.desc())
+            .limit(1)
+        )
+
+        res = await self.async_session.execute(stmt)
+        return res.scalar()
+
     async def get_open_run(self, **filters) -> UUID | None:
         filter_conditions = self._get_filters(**filters)
 
@@ -158,8 +177,8 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
             .scalar_subquery()
         )
 
-    async def get_run_with_details(self, **filters):
-        stmt = (
+    def _run_with_details(self, **filters):
+        return (
             select(
                 self.model,
                 StatutoryRule,
@@ -170,8 +189,33 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
             .where(*(self._get_filters(filters)))
         )
 
-        res = await self.async_session.execute(stmt)
+    async def get_run_with_details(self, **filters):
+        res = await self.async_session.execute(self._run_with_details(**filters))
         return res.all()
+
+    def sync_get_run_with_details(self, **filters):
+        res = self.sync_session.execute(
+            self._run_with_details(**filters).with_for_update()
+        )
+        return res.all()
+
+    def get_calculating_run(self) -> Sequence[PayrollRun]:
+        res = self.sync_session.execute(
+            select(self.model)
+            .where(self.model.computation_status == ComputationStatus.CALCULATING)
+            .with_for_update()
+        )
+
+        return res.scalars().all()
+
+    def _update_run_status(
+        self, org_id: UUID, run_id: UUID, computation_status: ComputationStatus
+    ):
+        self.sync_session.execute(
+            update(self.model)
+            .values(computation_status=computation_status, updated_at=datetime.now(UTC))
+            .where(self.model.id == run_id, self.model.organization_id == org_id)
+        )
 
 
 class RunOneOffValueRepository(BaseRepository[RunOneOffValueBase, RunOneOffValue]):

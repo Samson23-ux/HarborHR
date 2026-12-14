@@ -65,6 +65,7 @@ from app.core.exceptions import (
 )
 from app.core.security import Security
 from app.worker.tasks.log import log_event
+from app.worker.tasks.run import calculate_run
 
 SECURITY = Security()
 SETTINGS = get_settings()
@@ -615,7 +616,13 @@ class PayrollRunService:
                     "One-off value entered on run start",
                 )
 
-            # Enqueue task
+            calculate_run.apply_async(
+                priority=7,
+                kwargs={
+                    "run_id": str(run_id),
+                    "org_id": str(org_id),
+                },
+            )
 
             sentry_logger.info(
                 "Payroll run {run_id} started for period {period}",
@@ -749,7 +756,13 @@ class PayrollRunService:
                     "One-off value entered on recalculation",
                 )
 
-            # ENQUEUE RUN
+            calculate_run.apply_async(
+                priority=7,
+                kwargs={
+                    "run_id": str(run_id),
+                    "org_id": str(org_id),
+                },
+            )
 
             sentry_logger.info(
                 "Payroll run {run_id} recalculation requested for period {period}",
