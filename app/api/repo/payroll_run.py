@@ -210,12 +210,15 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
 
     def _update_run_status(
         self, org_id: UUID, run_id: UUID, computation_status: ComputationStatus
-    ):
-        self.sync_session.execute(
+    ) -> PayrollRun | None:
+        res = self.sync_session.execute(
             update(self.model)
             .values(computation_status=computation_status, updated_at=datetime.now(UTC))
             .where(self.model.id == run_id, self.model.organization_id == org_id)
+            .returning(self.model)
         )
+
+        return res.scalar()
 
 
 class RunOneOffValueRepository(BaseRepository[RunOneOffValueBase, RunOneOffValue]):

@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     UUID,
@@ -11,9 +12,12 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.api.models.base import Base
+
+if TYPE_CHECKING:
+    from app.api.models.payroll_run import PayrollRun
 
 
 class RunValueLog(Base):
@@ -97,5 +101,8 @@ class RunStateLog(Base):
 
     __table_args__ = (
         PrimaryKeyConstraint("id", name="run_state_log_pk"),
-        Index("idx_run_state_log_org_id", "organization_id"),
+        Index("idx_run_state_log_org_id_event", "organization_id", "created_by", "id"),
+        Index("idx_run_state_log_run_id", "payroll_run_id"),
     )
+
+    payroll_run: Mapped[PayrollRun] = relationship("PayrollRun", viewonly=True)

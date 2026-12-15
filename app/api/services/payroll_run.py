@@ -169,6 +169,7 @@ class PayrollRunService:
         previous_value: str | None = None,
     ):
         log: RunStateLogInDb = RunStateLogInDb(
+            id=uuid7(),
             reason=reason,
             organization_id=org_id,
             created_by=created_by,

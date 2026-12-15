@@ -9,10 +9,12 @@ from sqlalchemy.orm import Session
 from app.api.models.email import Email
 from app.api.repo.email import EmailRepository
 from app.api.repo.payroll_run import PayrollRunRepository
+from app.api.schemas.payroll_run import PayrollRunResponse
 from app.api.services.email import EmailService
+from app.api.services.event_bus import EventBus
 from app.api.services.task_run import TaskRunService
-from app.core.enum import ComputationStatus, EmailStatus
-from app.worker import celery_app, get_db_session
+from app.core.enum import ComputationStatus, EmailStatus, EventType
+from app.worker import celery_app, get_db_session, get_redis_client
 
 
 class BaseTaskWithFailure(celery_app.Task):
@@ -58,7 +60,10 @@ class BaseTaskWithFailure(celery_app.Task):
             session.close()
 
     def _mark_run_as_failed(self, kwargs):
+        redis = get_redis_client()
         session: Session = get_db_session()
+
+        event = EventBus(sync_redis=redis)
         run_service = TaskRunService(
             run_repo=PayrollRunRepository(sync_session=session)
         )
@@ -67,8 +72,17 @@ class BaseTaskWithFailure(celery_app.Task):
             run_id = kwargs.get("run_id")
             org_id = kwargs.get("org_id")
 
-            run_service.update_run_status(org_id, run_id, ComputationStatus.FAILED)
+            run = run_service.update_run_status(
+                org_id, run_id, ComputationStatus.FAILED
+            )
             session.commit()
+
+            if run:
+                event.publish(
+                    UUID(run_id),
+                    EventType.RUN_FAILED,
+                    PayrollRunResponse.model_validate(run).model_dump(mode="json"),
+                )
         except Exception as exc:  # noqa: BLE001
             session.rollback()
 
@@ -79,4 +93,5 @@ class BaseTaskWithFailure(celery_app.Task):
                 details={"org_id": org_id},
             )
         finally:
+            redis.close()
             session.close()

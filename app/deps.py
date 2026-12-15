@@ -19,7 +19,7 @@ from app.api.repo.payroll_run import PayrollRunRepository, RunOneOffValueReposit
 from app.api.repo.payslip import PayslipRepository, PayslipSegmentRepository
 from app.api.repo.redis import RedisRepository
 from app.api.repo.role import RoleRepository
-from app.api.repo.run_log import RunStateLogRepository, RunValueLogRepository
+from app.api.repo.run_log import RunStateLogRepository
 from app.api.repo.run_participant import RunParticipantRepository
 from app.api.repo.statutory_rules import StatutoryRuleRepository
 from app.api.repo.uow import UnitOfWorkRepository
@@ -31,8 +31,11 @@ from app.api.services.email import EmailService
 from app.api.services.employee import EmployeeService
 from app.api.services.employee_pay import EmployeePayService
 from app.api.services.employment_period import EmploymentPeriodService
+from app.api.services.event_bus import EventBus
+from app.api.services.events import EventService
 from app.api.services.idempotency import RequestIdempotencyKeyService
 from app.api.services.invite import InviteService
+from app.api.services.log import RunStateLogService
 from app.api.services.organization import OrganizationService
 from app.api.services.otp import OtpService
 from app.api.services.payroll_run import PayrollRunService, RunOneOffValueService
@@ -148,10 +151,6 @@ async def get_idempotency_key_repo(
     return RequestIdempotencyKeyRepository(async_session=session)
 
 
-async def get_run_value_log_repo(session: DBSession) -> RunValueLogRepository:
-    return RunValueLogRepository(async_session=session)
-
-
 async def get_run_state_log_repo(session: DBSession) -> RunStateLogRepository:
     return RunStateLogRepository(async_session=session)
 
@@ -179,9 +178,7 @@ EmployeePayRepo = Annotated[EmployeePayRepository, Depends(get_employee_pay_repo
 OrganizationRepo = Annotated[OrganizationRepository, Depends(get_organization_repo)]
 InviteRepo = Annotated[InviteRepository, Depends(get_invite_repo)]
 RoleRepo = Annotated[RoleRepository, Depends(get_role_repo)]
-StatutoryRuleRepo = Annotated[
-    StatutoryRuleRepository, Depends(get_statutory_rule_repo)
-]
+StatutoryRuleRepo = Annotated[StatutoryRuleRepository, Depends(get_statutory_rule_repo)]
 PayrollRunRepo = Annotated[PayrollRunRepository, Depends(get_payroll_run_repo)]
 RunOneOffValueRepo = Annotated[
     RunOneOffValueRepository, Depends(get_run_one_off_value_repo)
@@ -193,13 +190,19 @@ AdjustmentRepo = Annotated[AdjustmentRepository, Depends(get_adjustment_repo)]
 IdempotencyKeyRepo = Annotated[
     RequestIdempotencyKeyRepository, Depends(get_idempotency_key_repo)
 ]
-RunValueLogRepo = Annotated[RunValueLogRepository, Depends(get_run_value_log_repo)]
 RunStateLogRepo = Annotated[RunStateLogRepository, Depends(get_run_state_log_repo)]
 PayslipRepo = Annotated[PayslipRepository, Depends(get_payslip_repo)]
 PayslipSegmentRepo = Annotated[
     PayslipSegmentRepository, Depends(get_payslip_segment_repo)
 ]
 UnitOfWorkRepo = Annotated[UnitOfWorkRepository, Depends(get_unit_of_work)]
+
+# --------------------- Event Bus ------------------------------------ #
+
+async def get_event_bus(redis: RedisDep):
+    return EventBus(async_redis=redis)
+
+EventBusDep = Annotated[EventBus, Depends(get_event_bus)]
 
 #  -------------------- Service dependency ---------------------------- #
 
@@ -296,6 +299,15 @@ async def get_otp_service(security: SecurityDep, redis_repo: RedisRepo) -> OtpSe
     return OtpService(security=security, redis_repo=redis_repo)
 
 
+async def get_event_service(event_bus: EventBusDep):
+    return EventService(event_bus)
+
+
+async def get_log_state_service(state_repo: RunStateLogRepo):
+    return RunStateLogService(repo=state_repo)
+
+
+EventServiceDep = Annotated[EventService, Depends(get_event_service)]
 OtpServiceDep = Annotated[OtpService, Depends(get_otp_service)]
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
@@ -325,6 +337,7 @@ IdempotencyKeyServiceDep = Annotated[
     RequestIdempotencyKeyService, Depends(get_idempotency_key_service)
 ]
 PayslipServiceDep = Annotated[PayslipService, Depends(get_payslip_service)]
+RunStateLogServiceDep = Annotated[RunStateLogService, Depends(get_log_state_service)]
 
 # ------------------------ Auth dependency ---------------------------- #
 

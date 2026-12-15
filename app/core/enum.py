@@ -83,6 +83,12 @@ class AdjustmentType(StrEnum):
     DECREMENT = "decrement"
 
 
+class EventType(StrEnum):
+    RUN_FAILED = "run_failed"
+    RUN_COMPLETED = "run_completed"
+    RUN_IN_PROGRESS = "run_in_progress"
+
+
 class ErrorCode(StrEnum):
     """Machine-readable error codes returned to clients. Single source of truth."""
 

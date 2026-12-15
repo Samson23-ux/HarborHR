@@ -1,6 +1,10 @@
+from collections.abc import Sequence
+from uuid import UUID
+
 import sentry_sdk
 import sentry_sdk.logger as sentry_logger
 
+from app.api.models.run_log import RunStateLog
 from app.api.repo.employee import EmployeeLogRepository
 from app.api.repo.run_log import RunStateLogRepository, RunValueLogRepository
 from app.api.schemas.log import (
@@ -105,3 +109,6 @@ class RunStateLogService:
                 details={"org_id": data["organization_id"], "reason": data["reason"]},
             )
             raise ServerError() from exc
+
+    def get_state_logs(self, last_event_id: UUID, **filters) -> Sequence[RunStateLog]:
+        return self._repo.get_run_state_logs(last_event_id, **filters)

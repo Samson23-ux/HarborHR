@@ -157,7 +157,7 @@ class UserService:
             is_active=True,
             is_verified=True,
             email=invite.employee.email,
-            hashed_password=hashed_password
+            hashed_password=hashed_password,
         )
 
         self._user_repo.add(entity=user)

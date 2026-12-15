@@ -9,7 +9,7 @@ from app.api.schemas.response import SuccessResponse
 from app.api.schemas.user import CachedUser
 from app.core.enum import Role
 from app.deps import (
-    CurrentActiveUser,
+    CurrentActiveCachedUser,
     OrganizationServiceDep,
     read_limiter,
     require_roles,
@@ -29,7 +29,7 @@ router = APIRouter()
 async def get_organization(
     request: Request,
     organization_id: UUID,
-    curr_user: CurrentActiveUser,
+    curr_user: CurrentActiveCachedUser,
     organization_service: OrganizationServiceDep,
 ):
     organization: OrganizationResponse = await organization_service.get_organization(

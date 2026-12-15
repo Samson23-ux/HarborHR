@@ -30,5 +30,6 @@ class RunValueLogInDb(RunLogInDb, MultipleValueLog):
 
 
 class RunStateLogInDb(RunLogInDb):
+    id: UUID
     current_value: str
     previous_value: str | None = None

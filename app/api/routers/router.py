@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from app.api.routers import (
     auth,
     employee,
+    events,
     invite,
     organization,
     payroll_run,
@@ -15,6 +16,7 @@ SETTINGS = get_settings()
 router = APIRouter(prefix=SETTINGS.API_PREFIX)
 router.include_router(auth.router, tags=["Auth"])
 router.include_router(invite.router, tags=["Invite"])
+router.include_router(events.router, tags=["Events"])
 router.include_router(employee.router, tags=["Employee"])
 router.include_router(payroll_run.router, tags=["Payroll Run"])
 router.include_router(organization.router, tags=["Organization"])

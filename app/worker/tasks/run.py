@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid7
 
 import psycopg2
 from celery.exceptions import Reject
@@ -9,27 +9,35 @@ from app.api.repo.employee import EmployeeRepository
 from app.api.repo.payroll_run import PayrollRunRepository
 from app.api.repo.payslip import PayslipRepository, PayslipSegmentRepository
 from app.api.repo.redis import RedisRepository
+from app.api.schemas.log import RunStateLogInDb
+from app.api.schemas.payroll_run import PayrollRunResponse
 from app.api.services.employee import EmployeeService
+from app.api.services.event_bus import EventBus
 from app.api.services.payslip import PayslipSegmentService, PayslipService
 from app.api.services.task_run import TaskRunService
 from app.core.config import get_settings
+from app.core.enum import AppLog, EventType
 from app.core.exceptions import MaxRetriesError
 from app.worker import BaseTaskWithFailure, celery_app, get_db_session, get_redis_client
+from app.worker.tasks.log import log_event
 
 SETTINGS = get_settings()
 
 
 @celery_app.task(base=BaseTaskWithFailure, bind=True, time_limit=15)
 def calculate_run(self, run_id: str, org_id: str):
-    redis = RedisRepository(sync_redis=get_redis_client())
+    redis = get_redis_client()
+    redis_repo = RedisRepository(sync_redis=redis)
 
     session: Session = get_db_session()
     session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
 
+    event = EventBus(sync_redis=redis)
+
     try:
-        if not redis.get_key_sync(f"idempotency:run:{self.request.id}"):
+        if not redis_repo.get_key_sync(f"idempotency:run:{self.request.id}"):
             employee_service = EmployeeService(
-                EmployeeRepository(sync_session=session), redis
+                EmployeeRepository(sync_session=session), redis_repo
             )
             payslip_service = PayslipService(PayslipRepository(sync_session=session))
             segment_service = PayslipSegmentService(
@@ -39,15 +47,46 @@ def calculate_run(self, run_id: str, org_id: str):
             run_service = TaskRunService(
                 UUID(org_id),
                 UUID(run_id),
-                redis,
+                redis_repo,
                 PayrollRunRepository(sync_session=session),
             )
 
-            run_service.start_run(payslip_service, employee_service, segment_service)
+            run, previous_state = run_service.start_run(
+                payslip_service, employee_service, segment_service
+            )
+            current_state = run.computation_status
+
             session.commit()
 
-            redis.set_key_sync(
+            redis_repo.set_key_sync(
                 f"idempotency:run:{self.request.id}", "1", SETTINGS.IDEMPOTENCY_KEY_TTL
+            )
+
+            log_id = uuid7()
+            event.publish(
+                UUID(org_id),
+                log_id,
+                EventType.RUN_COMPLETED,
+                PayrollRunResponse.model_validate(run).model_dump(mode="json"),
+            )
+
+            state_log = RunStateLogInDb(
+                id=log_id,
+                reason="Run calculated",
+                organization_id=org_id,
+                payroll_run_id=run_id,
+                current_value=current_state,
+                previous_value=previous_state,
+            )
+
+            log_event.apply_async(
+                priority=1,
+                kwargs={
+                    "payload": {
+                        "event": AppLog.RUN_VALUE_LOG,
+                        "data": state_log.model_dump(),
+                    }
+                },
             )
     except (
         psycopg2.OperationalError,
@@ -70,24 +109,28 @@ def calculate_run(self, run_id: str, org_id: str):
         self._mark_run_as_failed(self.request.kwargs)
         raise Reject(exc, requeue=False)
     finally:
+        redis.close()
         session.close()
 
 
 @celery_app.task(base=BaseTaskWithFailure, bind=True)
 def recover_run(self):
+    redis = get_redis_client()
     session: Session = get_db_session()
 
     run_repo = PayrollRunRepository(sync_session=session)
-    redis = RedisRepository(sync_redis=get_redis_client())
+    redis_repo = RedisRepository(sync_redis=redis)
 
     try:
         runs = run_repo.get_calculating_run()
 
         for run in runs:
             now = datetime.now(UTC)
-            max_wait = run.last_enqueued_at + timedelta(hours=SETTINGS.RUN_MAX_QUEUE_WAIT)
+            max_wait = run.last_enqueued_at + timedelta(
+                hours=SETTINGS.RUN_MAX_QUEUE_WAIT
+            )
 
-            if not redis.get_key_sync(f"ping:{run.id}") and now > max_wait:
+            if not redis_repo.get_key_sync(f"ping:{run.id}") and now > max_wait:
                 run.last_enqueued_at = now
                 session.commit()
 
@@ -116,4 +159,5 @@ def recover_run(self):
         session.rollback()
         raise Reject(exc, requeue=False)
     finally:
+        redis.close()
         session.close()

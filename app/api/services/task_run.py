@@ -8,6 +8,7 @@ import sentry_sdk
 import sentry_sdk.logger as sentry_logger
 
 from app.api.models.employee import Employee, EmployeePay, EmploymentPeriod
+from app.api.models.payroll_run import PayrollRun
 from app.api.models.statutory_rules import StatutoryRule
 from app.api.repo.payroll_run import PayrollRunRepository
 from app.api.repo.redis import RedisRepository
@@ -422,7 +423,7 @@ class TaskRunService:
         payslip_service: PayslipService,
         employee_service: EmployeeService,
         segment_service: PayslipSegmentService,
-    ):
+    ) -> tuple[PayrollRun, ComputationStatus]:
         self._run_repo.set_org_id_sync(self._org_id)
         run_started_at = datetime.now(UTC)
 
@@ -438,6 +439,8 @@ class TaskRunService:
                 row = run_with_details[0]
 
                 run = row[0]
+                previous_state = run.computation_status
+
                 employees: Sequence[Employee] = (
                     employee_service._get_organization_employees(
                         run_period=run.period,
@@ -510,6 +513,8 @@ class TaskRunService:
 
                 payslip_service._create_payslips(self._payslips)
                 segment_service._create_payslip_segments(self._segments)
+
+                return run, previous_state
         except Exception as exc:
             sentry_sdk.capture_exception(exc)
             sentry_logger.error(
@@ -592,7 +597,9 @@ class TaskRunService:
             "other_deduction": slip.other_deduction or Decimal("0.00"),
         }
 
-    def update_run_status(self, computation_status: ComputationStatus):
-        self._run_repo._update_run_status(
+    def update_run_status(
+        self, computation_status: ComputationStatus
+    ) -> PayrollRun | None:
+        return self._run_repo._update_run_status(
             self._org_id, self._run_id, computation_status
         )

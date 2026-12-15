@@ -27,19 +27,21 @@ LOG_EVENT = {
 
 @celery_app.task(base=BaseTaskWithFailure, bind=True)
 def log_event(self, payload: dict):
+    redis = get_redis_client()
     session: Session = get_db_session()
-    redis = RedisRepository(sync_redis=get_redis_client())
+
+    redis_repo = RedisRepository(sync_redis=redis)
 
     try:
         key: str = f"idempotency:log:{self.request.id}"
 
-        if not redis.get_key_sync(key):
+        if not redis_repo.get_key_sync(key):
             service, repo, attr = LOG_EVENT[payload["event"]]
             func = getattr(service(repo=repo(sync_session=session)), attr)
 
             func(payload["data"])
 
-            redis.set_key_sync(key, "1", SETTINGS.IDEMPOTENCY_KEY_TTL)
+            redis_repo.set_key_sync(key, "1", SETTINGS.IDEMPOTENCY_KEY_TTL)
     except (
         psycopg2.OperationalError,
         psycopg2.InterfaceError,
@@ -55,4 +57,5 @@ def log_event(self, payload: dict):
     except Exception as exc:  # noqa: BLE001
         raise Reject(exc, requeue=False)
     finally:
+        redis.close()
         session.close()
