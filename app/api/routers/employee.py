@@ -22,7 +22,10 @@ from app.api.schemas.response import AllSuccessResponse, SuccessResponse
 from app.api.schemas.user import CachedUser
 from app.core.enum import Role
 from app.deps import (
+    EmployeePayServiceDep,
     EmployeeServiceDep,
+    EmploymentPeriodServiceDep,
+    PayrollRunServiceDep,
     UnitOfWorkRepo,
     read_limiter,
     require_roles,
@@ -169,11 +172,13 @@ async def create_employee_pay(
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
-    employee_service: EmployeeServiceDep,
-    uow: UnitOfWorkRepo,
+    employee_pay_service: EmployeePayServiceDep,
+    payroll_run_service: PayrollRunServiceDep,
 ):
     employee_pay_response: EmployeePayResponse = (
-        await employee_service.create_employee_pay(curr_user, id, employee_pay, uow)
+        await employee_pay_service.create_employee_pay(
+            curr_user, id, employee_pay, payroll_run_service
+        )
     )
     return SuccessResponse(
         message="Employee pay created successfully", data=employee_pay_response
@@ -195,12 +200,12 @@ async def void_employee_pay(
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
-    employee_service: EmployeeServiceDep,
-    uow: UnitOfWorkRepo,
+    employee_pay_service: EmployeePayServiceDep,
+    payroll_run_service: PayrollRunServiceDep,
 ):
     employee_pay_response: EmployeePayResponse = (
-        await employee_service.void_employee_pay(
-            curr_user, id, pay_id, employee_pay_void, uow
+        await employee_pay_service.void_employee_pay(
+            curr_user, id, pay_id, employee_pay_void, payroll_run_service
         )
     )
     return SuccessResponse(
@@ -222,11 +227,11 @@ async def create_employment_period(
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
-    employee_service: EmployeeServiceDep,
+    employment_period_service: EmploymentPeriodServiceDep,
     uow: UnitOfWorkRepo,
 ):
     employment_period_response: EmploymentPeriodResponse = (
-        await employee_service.create_employment_period(
+        await employment_period_service.create_employment_period(
             curr_user, id, employment_period, uow
         )
     )
@@ -250,11 +255,11 @@ async def update_employment_period(
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
-    employee_service: EmployeeServiceDep,
+    employment_period_service: EmploymentPeriodServiceDep,
     uow: UnitOfWorkRepo,
 ):
     employment_period: EmploymentPeriodResponse = (
-        await employee_service.update_employment_period(
+        await employment_period_service.update_employment_period(
             curr_user, id, employment_period_update, uow
         )
     )

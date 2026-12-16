@@ -3,7 +3,7 @@ from typing import Any
 
 from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload
 
 from app.api.models.invite import Invite
 from app.api.repo.base import BaseRepository
@@ -84,11 +84,11 @@ class InviteRepository(BaseRepository[InviteInDb, Invite]):
             select(self.model)
             .where(*filter_conditions)
             .with_for_update()
-            .options(selectinload(self.model.employee))
+            .options(joinedload(self.model.employee, innerjoin=True))
         )
 
         res = await self.async_session.execute(stmt)
-        return res.scalar()
+        return res.unique().scalar()
 
     async def get_invites(self, list_query: InviteListQuery, **filters) -> dict:
         filter_conditions = self._get_filters(**filters)

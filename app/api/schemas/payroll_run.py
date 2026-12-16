@@ -133,3 +133,24 @@ class PayrollRunSummary(BaseModel):
     total_paye: Decimal
     total_deductions: Decimal  # (employee pension + PAYE + other deductions)
     total_net: Decimal
+
+
+class PayrollRunSummaryItem(PayrollRunSummary):
+    run_id: UUID
+    period: date
+    run_status: PayrollRunStatus
+
+
+class PayrollRunRemittance(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    run_id: UUID
+    period: date
+    run_status: PayrollRunStatus
+    statutory_rule_id: UUID
+    payslip_count: int
+    total_paye: Decimal
+    total_employee_pension: Decimal
+    total_employer_pension: Decimal
+    total_pension: Decimal
+    total_remittance: Decimal

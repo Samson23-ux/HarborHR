@@ -89,9 +89,9 @@ class EmployeeRepository(BaseRepository[EmployeeBase, Employee]):
         res = await self.async_session.execute(
             select(self.model)
             .where(self.model.id == created.id)
-            .options(selectinload(self.model.role))
+            .options(joinedload(self.model.role))
         )
-        return res.scalar()
+        return res.unique().scalar()
 
     async def get_employees(self, list_query: EmployeeListQuery, **filters) -> dict:
         filter_conditions = self._get_filters(**filters)
@@ -103,11 +103,11 @@ class EmployeeRepository(BaseRepository[EmployeeBase, Employee]):
 
         if list_query.details:
             stmt = stmt.options(
-                joinedload(self.model.employment_periods),
-                joinedload(self.model.employee_pay),
+                selectinload(self.model.employment_periods),
+                selectinload(self.model.employee_pay),
             )
 
-        return await self.sort_and_paginate(stmt, list_query, is_join=True)
+        return await self.sort_and_paginate(stmt, list_query)
 
     async def get_employee(self, details: bool = False, **filters) -> Employee | None:
         filter_conditions = self._get_filters(**filters)
@@ -115,17 +115,17 @@ class EmployeeRepository(BaseRepository[EmployeeBase, Employee]):
         stmt = (
             select(self.model)
             .where(*filter_conditions)
-            .options(selectinload(self.model.role))
+            .options(joinedload(self.model.role))
         )
 
         if details:
             stmt = stmt.options(
-                selectinload(self.model.employment_periods),
-                selectinload(self.model.employee_pay),
+                joinedload(self.model.employment_periods),
+                joinedload(self.model.employee_pay),
             )
 
         res = await self.async_session.execute(stmt)
-        return res.scalar()
+        return res.unique().scalar()
 
     async def search_employees(self, list_query: EmployeeSearchQuery, **filters):
         q = self._escape_search_param(list_query.q)
@@ -140,7 +140,7 @@ class EmployeeRepository(BaseRepository[EmployeeBase, Employee]):
                     self.model.last_name.ilike(q, escape=self.LIKE_ESCAPE),
                 ),
             )
-            .options(selectinload(self.model.role))
+            .options(joinedload(self.model.role))
         )
 
         return await self.sort_and_paginate(stmt, list_query)
@@ -152,7 +152,7 @@ class EmployeeRepository(BaseRepository[EmployeeBase, Employee]):
             select(self.model)
             .where(*self._get_filters(**filters))
             .options(
-                joinedload(
+                selectinload(
                     self.model.employment_periods.and_(
                         extract("month", EmploymentPeriod.start_date)
                         <= run_period.month,
@@ -165,7 +165,7 @@ class EmployeeRepository(BaseRepository[EmployeeBase, Employee]):
                 )
             )
             .options(
-                joinedload(
+                selectinload(
                     self.model.employee_pay.and_(
                         EmployeePay.voided_at.is_(None),
                         extract("month", EmployeePay.effective_from)
@@ -176,7 +176,7 @@ class EmployeeRepository(BaseRepository[EmployeeBase, Employee]):
         )
 
         res = self.sync_session.execute(stmt)
-        return res.unique().scalars().all()
+        return res.scalars().all()
 
 
 class EmployeeLogRepository(BaseRepository[LogBase, EmployeeLog]):

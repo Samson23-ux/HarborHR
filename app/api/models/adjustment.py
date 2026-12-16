@@ -14,6 +14,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.api.models.base import Base
@@ -75,4 +76,50 @@ class Adjustment(Base):
             "component_type",
             name="employee_run_adjustment_uq",
         ),
+    )
+
+
+class AdjustmentLog(Base):
+    __tablename__ = "adjustment_log"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, server_default=text("uuid_generate_v7()")
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey(
+            "organizations.id",
+            name="adjustment_log_organization_fk",
+            ondelete="RESTRICT",
+        ),
+    )
+    adjustment_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey(
+            "adjustment.id",
+            name="adjustment_log_adjustment_fk",
+            ondelete="RESTRICT",
+        ),
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey(
+            "employees.id", name="adjustment_log_employee_fk", ondelete="RESTRICT"
+        ),
+    )
+    previous_values: Mapped[dict | None] = mapped_column(JSONB)
+    current_values: Mapped[dict] = mapped_column(JSONB)
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey("users.id", name="adjustment_log_created_by_fk", ondelete="RESTRICT"),
+    )
+    reason: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="adjustment_log_pk"),
+        Index("idx_adjustment_log_org_id", "organization_id"),
+        Index("idx_adjustment_log_adjustment_id", "adjustment_id"),
     )

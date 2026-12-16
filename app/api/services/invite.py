@@ -187,7 +187,7 @@ class InviteService:
         await self._invite_repo.set_org_id_async(org_id)
 
         try:
-            employee: Employee | None = await self._employee_service._get_employee(
+            employee: Employee | None = await self._employee_service.get_employee_or_none(
                 id=invite_create.employee_id,
                 organization_id=org_id,
                 is_active=True,
@@ -278,6 +278,7 @@ class InviteService:
         except NotFoundError, InviteUserExistsError, InviteExpiredError:
             raise
         except Exception as exc:
+            print(exc)
             await self._uow.rollback()
 
             sentry_sdk.capture_exception(exc)

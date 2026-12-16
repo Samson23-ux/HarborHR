@@ -517,6 +517,19 @@ Conventions:
 | reason | string | not null |
 | created_at | timestamp | |
 
+**adjustment_log** (audit for adjustments, R-91)
+| Column | Type | Constraints |
+|---|---|---|
+| id | uuid | pk |
+| organization_id | uuid | fk → organization |
+| adjustment_id | uuid | fk → adjustment |
+| employee_id | uuid | fk → employee |
+| previous_values | jsonb | nullable |
+| current_values | jsonb | not null |
+| created_by | uuid | fk → user, not null |
+| reason | string | not null |
+| created_at | timestamp | |
+
 **run_value_log** (audit for changes to run values, e.g. one-offs)
 | Column | Type | Constraints |
 |---|---|---|
@@ -525,7 +538,7 @@ Conventions:
 | employee_id | uuid | fk, nullable |
 | previous_values | jsonb | nullable |
 | current_values | jsonb | not null |
-| created_by | uuid | fk → user |
+| created_by | uuid | fk → user, nullable (null for worker changes) |
 | reason | string | not null |
 | created_at | timestamp | |
 
@@ -610,7 +623,7 @@ A nightly batch job deletes expired keys to prevent bloat. Correctness never dep
 - Each request sets its organization with `set_config('app.org_id', ..., true)`. That's transaction-local, so it doesn't leak across pooled connections.
 - Celery workers set the organization from the task payload.
 - Migrations and the sweeper run as the owner role and bypass RLS.
-- **RLS enabled on:** organization, employee, employment_period, employee_pay, employee_log, payroll_run, run_participant, run_one_off_value, payslip, payslip_segment, adjustment, run_value_log, run_state_log, request_idempotency_key.
+- **RLS enabled on:** organization, employee, employment_period, employee_pay, employee_log, payroll_run, run_participant, run_one_off_value, payslip, payslip_segment, adjustment, adjustment_log, run_value_log, run_state_log, request_idempotency_key.
 - **Child tables** without `organization_id` enforce the policy through their parent (employee or payroll_run).
 - **RLS not enabled on:** user, invite, role, statutory_rules. These are controlled by authentication, authorization and membership checks. Statutory rules are global reference data.
 - The application **also** scopes every query by organization. RLS is the safety net.
@@ -764,6 +777,6 @@ Each ticket goes through a PR review. Change requests will arrive during the bui
 - **Tests:** R-80 to R-82, R-90, D-03, reproducibility
 
 ### Ticket 5: Reports, audit, hardening
-- Run summary, statutory remittance summary, audit log read endpoints
+- Run summary, statutory remittance summary
 - k6 load test, calculation duration metrics, README (decisions, trade-offs, limits)
 - **Tests:** NFRs in §7

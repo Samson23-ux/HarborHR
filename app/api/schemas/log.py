@@ -25,6 +25,11 @@ class EmployeeLogInDb(MultipleValueLog):
     pass
 
 
+class AdjustmentLogInDb(MultipleValueLog):
+    adjustment_id: UUID
+    employee_id: UUID
+
+
 class RunValueLogInDb(RunLogInDb, MultipleValueLog):
     pass
 

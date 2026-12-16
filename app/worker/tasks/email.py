@@ -50,22 +50,22 @@ def send_email(
         try:
             if not isinstance(exc, ResendError):
                 raise self.retry(
-                    exc=MaxRetriesError(str(exc)), countdown=self._backoff_countdown()
+                    exc=MaxRetriesError(str(exc)), countdown=self.backoff_countdown()
                 )
 
             if hasattr(exc, "code") and int(exc.code) >= 500:
                 raise self.retry(
                     exc=MaxRetriesError(str(exc)),
-                    countdown=self._backoff_countdown(),
+                    countdown=self.backoff_countdown(),
                 )
             else:
-                self._handle_failure(self.request.kwargs)
+                self.handle_failure(self.request.kwargs)
                 raise Reject(exc, requeue=False)
         except MaxRetriesError as exc:
-            self._handle_failure(self.request.kwargs)
+            self.handle_failure(self.request.kwargs)
             raise Reject(exc, requeue=False)
     except Exception as exc:  # noqa: BLE001
-        self._handle_failure(self.request.kwargs)
+        self.handle_failure(self.request.kwargs)
         raise Reject(exc, requeue=False)
     finally:
         session.close()

@@ -3,12 +3,16 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import insert, select
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
+from app.api.models.payroll_run import PayrollRun
 from app.api.models.payslip import Payslip, PayslipSegment
 from app.api.repo.base import BaseRepository
 from app.api.schemas.payslip import PayslipBase, PayslipListQuery, PayslipSegmentBase
+from app.core.enum import PayrollRunStatus
 from app.utils import parse_iso_datetime
+
+EMPLOYEE_VISIBLE_RUN_STATUSES = (PayrollRunStatus.APPROVED, PayrollRunStatus.PAID)
 
 
 class PayslipRepository(BaseRepository[PayslipBase, Payslip]):
@@ -67,9 +71,7 @@ class PayslipRepository(BaseRepository[PayslipBase, Payslip]):
         res = await self.async_session.execute(stmt)
         return res.scalars().all()
 
-    async def get_payslips(
-        self, list_query: PayslipListQuery, **filters
-    ) -> dict:
+    async def get_payslips(self, list_query: PayslipListQuery, **filters) -> dict:
         stmt = (
             select(self.model)
             .where(*(self._get_filters(**filters)))
@@ -78,7 +80,47 @@ class PayslipRepository(BaseRepository[PayslipBase, Payslip]):
 
         return self.sort_and_paginate(stmt, list_query)
 
-    def _create_payslips(self, slips: list[dict]):
+    async def get_employee_payslips(
+        self,
+        list_query: PayslipListQuery,
+        employee_id: UUID,
+        organization_id: UUID,
+    ) -> dict:
+        stmt = (
+            select(self.model)
+            .join(PayrollRun, self.model.payroll_run_id == PayrollRun.id)
+            .where(
+                self.model.organization_id == organization_id,
+                self.model.employee_id == employee_id,
+                PayrollRun.run_status.in_(EMPLOYEE_VISIBLE_RUN_STATUSES),
+            )
+            .options(selectinload(self.model.segments))
+        )
+
+        return await self.sort_and_paginate(stmt, list_query)
+
+    async def get_employee_payslip(
+        self,
+        payslip_id: UUID,
+        employee_id: UUID,
+        organization_id: UUID,
+    ) -> Payslip | None:
+        stmt = (
+            select(self.model)
+            .join(PayrollRun, self.model.payroll_run_id == PayrollRun.id)
+            .where(
+                self.model.id == payslip_id,
+                self.model.organization_id == organization_id,
+                self.model.employee_id == employee_id,
+                PayrollRun.run_status.in_(EMPLOYEE_VISIBLE_RUN_STATUSES),
+            )
+            .options(joinedload(self.model.segments))
+        )
+
+        res = await self.async_session.execute(stmt)
+        return res.unique().scalar_one_or_none()
+
+    def create_payslips(self, slips: list[dict]):
         self.sync_session.execute(insert(self.model, slips))
 
 
@@ -108,5 +150,5 @@ class PayslipSegmentRepository(BaseRepository[PayslipSegmentBase, PayslipSegment
     def _parse_cursor_value(self, val):
         return super()._parse_cursor_value(val)
 
-    def _create_payslip_segments(self, segments: list[dict]):
+    def create_payslip_segments(self, segments: list[dict]):
         self.sync_session.execute(insert(self.model, segments))

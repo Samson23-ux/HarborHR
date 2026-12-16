@@ -1,7 +1,7 @@
 from typing import Any
 
 from sqlalchemy import or_, select
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload
 
 from app.api.models.user import User
 from app.api.repo.base import BaseRepository
@@ -38,13 +38,13 @@ class UserRepository(BaseRepository[UserBase, User]):
 
         return filter_conditions
 
-    def _select_in(
+    def _joined_in(
         self,
         stmt,
         with_role: bool = False,
     ):
         if with_role:
-            stmt = stmt.options(selectinload(self.model.role))
+            stmt = stmt.options(joinedload(self.model.role))
 
         return stmt
 
@@ -94,10 +94,10 @@ class UserRepository(BaseRepository[UserBase, User]):
         if with_lock:
             stmt = stmt.with_for_update()
 
-        stmt = self._select_in(stmt, with_role=with_role)
+        stmt = self._joined_in(stmt, with_role=with_role)
 
         res = await self.async_session.execute(stmt)
-        return res.scalar()
+        return res.unique().scalar()
 
     async def get_user_with_children(
         self, with_role: bool = False, **filters
@@ -105,7 +105,7 @@ class UserRepository(BaseRepository[UserBase, User]):
         filter_conditions = self._get_filters(**filters)
 
         stmt = select(self.model).where(*filter_conditions)
-        stmt = self._select_in(stmt, with_role)
+        stmt = self._joined_in(stmt, with_role)
 
         res = await self.async_session.execute(stmt)
-        return res.scalar()
+        return res.unique().scalar()

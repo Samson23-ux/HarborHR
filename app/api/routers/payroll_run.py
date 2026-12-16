@@ -8,6 +8,9 @@ from app.api.schemas.payroll_run import (
     PayrollRunCreate,
     PayrollRunListQuery,
     PayrollRunResponse,
+    PayrollRunRemittance,
+    PayrollRunSummary,
+    PayrollRunSummaryItem,
     RunParticipantListQuery,
     RunParticipantResponse,
 )
@@ -53,6 +56,54 @@ async def get_runs(
 
 
 @router.get(
+    "/runs/summaries",
+    status_code=200,
+    response_model=AllSuccessResponse[PayrollRunSummaryItem],
+    description="Get all run summaries",
+    dependencies=[read_limiter],
+)
+async def get_run_summaries(
+    request: Request,
+    list_query: Annotated[PayrollRunListQuery, Query()],
+    curr_user: Annotated[
+        User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
+    ],
+    run_service: PayrollRunServiceDep,
+):
+    summaries, cursor = await run_service.get_run_summaries(curr_user, list_query)
+
+    return AllSuccessResponse(
+        message="Payroll run summaries retrieved successfully",
+        data=summaries,
+        cursor=cursor,
+    )
+
+
+@router.get(
+    "/runs/remittances",
+    status_code=200,
+    response_model=AllSuccessResponse[PayrollRunRemittance],
+    description="Get all run remittances",
+    dependencies=[read_limiter],
+)
+async def get_run_remittances(
+    request: Request,
+    list_query: Annotated[PayrollRunListQuery, Query()],
+    curr_user: Annotated[
+        User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
+    ],
+    run_service: PayrollRunServiceDep,
+):
+    remittances, cursor = await run_service.get_run_remittances(curr_user, list_query)
+
+    return AllSuccessResponse(
+        message="Payroll run remittances retrieved successfully",
+        data=remittances,
+        cursor=cursor,
+    )
+
+
+@router.get(
     "/runs/{id}",
     status_code=200,
     response_model=SuccessResponse[PayrollRunResponse],
@@ -70,6 +121,48 @@ async def get_run(
 ):
     run = await run_service.get_run(curr_user, id, details)
     return SuccessResponse(message="Payroll run retrieved successfully", data=run)
+
+
+@router.get(
+    "/runs/{id}/summary",
+    status_code=200,
+    response_model=SuccessResponse[PayrollRunSummary],
+    description="Get a run summary",
+    dependencies=[read_limiter],
+)
+async def get_run_summary(
+    id: UUID,
+    request: Request,
+    curr_user: Annotated[
+        User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
+    ],
+    run_service: PayrollRunServiceDep,
+):
+    summary = await run_service.get_run_summary(curr_user, id)
+    return SuccessResponse(
+        message="Payroll run summary retrieved successfully", data=summary
+    )
+
+
+@router.get(
+    "/runs/{id}/remittance",
+    status_code=200,
+    response_model=SuccessResponse[PayrollRunRemittance],
+    description="Get a run remittance",
+    dependencies=[read_limiter],
+)
+async def get_run_remittance(
+    id: UUID,
+    request: Request,
+    curr_user: Annotated[
+        User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
+    ],
+    run_service: PayrollRunServiceDep,
+):
+    remittance = await run_service.get_run_remittance(curr_user, id)
+    return SuccessResponse(
+        message="Payroll run remittance retrieved successfully", data=remittance
+    )
 
 
 @router.get(

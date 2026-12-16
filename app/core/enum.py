@@ -74,6 +74,7 @@ class AdjustmentStatus(StrEnum):
 
 class AppLog(StrEnum):
     EMPLOYEE_LOG = "employee_log"
+    ADJUSTMENT_LOG = "adjustment_log"
     RUN_VALUE_LOG = "run_value_log"
     RUN_STATE_LOG = "run_state_log"
 
@@ -154,6 +155,10 @@ class ErrorCode(StrEnum):
     RUN_NOT_CALCULATED = "RUN_NOT_CALCULATED"
     NEGATIVE_NET_PAY = "NEGATIVE_NET_PAY"
     APPROVER_NOT_ELIGIBLE = "APPROVER_NOT_ELIGIBLE"
+
+    # Adjustment
+    ADJUSTMENT_EXISTS = "ADJUSTMENT_EXISTS"
+    ADJUSTMENT_RUN_NOT_FINAL = "ADJUSTMENT_RUN_NOT_FINAL"
 
     # Idempotency
     IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD = (

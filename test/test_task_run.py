@@ -130,7 +130,7 @@ class TestScopeRunValues:
     def test_one_off_values_are_scoped_per_employee(self, service: TaskRunService):
         first, second = uuid7(), uuid7()
 
-        service._scope_one_off_values(
+        service.scope_one_off_values(
             [
                 {
                     "employee_id": first,
@@ -173,7 +173,7 @@ class TestScopeRunValues:
             },
         ]
 
-        service._scope_adjustments(adjustments)
+        service.scope_adjustments(adjustments)
 
         scoped = service._per_employee_adjustments[employee_id]
         print(scoped)
@@ -188,7 +188,7 @@ class TestEmploymentPeriodDays:
     def test_employee_in_place_all_month(self, service: TaskRunService):
         period = _period(date(2025, 1, 6))
 
-        res = service._get_employment_period_days(date(2026, 5, 1), [period])
+        res = service.get_employment_period_days(date(2026, 5, 1), [period])
 
         assert res == [(period, 31)]
 
@@ -196,21 +196,21 @@ class TestEmploymentPeriodDays:
         """Example 2: hired 2026-06-11, paid days 11-30"""
         period = _period(date(2026, 6, 11))
 
-        res = service._get_employment_period_days(date(2026, 6, 1), [period])
+        res = service.get_employment_period_days(date(2026, 6, 1), [period])
 
         assert res == [(period, 20)]
 
     def test_mid_month_leaver(self, service: TaskRunService):
         period = _period(date(2025, 1, 6), end_date=date(2026, 6, 10))
 
-        res = service._get_employment_period_days(date(2026, 6, 1), [period])
+        res = service.get_employment_period_days(date(2026, 6, 1), [period])
 
         assert res == [(period, 10)]
 
     def test_joiner_and_leaver_in_same_month(self, service: TaskRunService):
         period = _period(date(2026, 6, 5), end_date=date(2026, 6, 14))
 
-        res = service._get_employment_period_days(date(2026, 6, 1), [period])
+        res = service.get_employment_period_days(date(2026, 6, 1), [period])
 
         assert res == [(period, 10)]
 
@@ -219,7 +219,7 @@ class TestEmploymentPeriodDays:
         rehired = _period(date(2026, 6, 21))
         first = _period(date(2026, 6, 1), end_date=date(2026, 6, 10))
 
-        res = service._get_employment_period_days(date(2026, 6, 1), [rehired, first])
+        res = service.get_employment_period_days(date(2026, 6, 1), [rehired, first])
 
         assert res == [(rehired, 10), (first, 10)]
 
@@ -231,7 +231,7 @@ class TestEmployeePay:
         latest = _pay(date(2026, 1, 1), version=2)
         older = _pay(date(2025, 1, 1), version=1)
 
-        res = service._get_employee_pay(date(2026, 5, 1), [latest, older])
+        res = service.get_employee_pay(date(2026, 5, 1), [latest, older])
 
         assert res == [latest]
 
@@ -240,14 +240,14 @@ class TestEmployeePay:
         raised = _pay(date(2026, 7, 16), version=2, basic=Decimal("360000.00"))
         joined = _pay(date(2026, 7, 1), version=1)
 
-        res = service._get_employee_pay(date(2026, 7, 1), [raised, joined])
+        res = service.get_employee_pay(date(2026, 7, 1), [raised, joined])
 
         assert res == [raised, joined]
 
 
 class TestSummaryCounter:
     def test_totals_accumulate_across_employees(self, service: TaskRunService):
-        service._update_summary_counter(
+        service.update_summary_counter(
             Decimal("600000.00"),
             Decimal("40000.00"),
             Decimal("50000.00"),
@@ -255,7 +255,7 @@ class TestSummaryCounter:
             Decimal("0.00"),
             Decimal("475733.33"),
         )
-        service._update_summary_counter(
+        service.update_summary_counter(
             Decimal("400000.00"),
             Decimal("26666.67"),
             Decimal("33333.33"),
@@ -337,7 +337,7 @@ class TestCalculateRun:
     def test_example_3_one_off_bonus(self, service: TaskRunService):
         """Example 3 — R-11, R-30, R-41, R-46, R-50"""
         employee_id, pay = uuid7(), _pay(date(2025, 1, 1))
-        service._scope_one_off_values(
+        service.scope_one_off_values(
             [
                 {
                     "employee_id": employee_id,
@@ -404,7 +404,7 @@ class TestCalculateRun:
         """R-11, R-12, R-50"""
         employee_id = uuid7()
         pay = _pay(date(2025, 1, 1), other_deduction=Decimal("5000.00"))
-        service._scope_one_off_values(
+        service.scope_one_off_values(
             [
                 {
                     "employee_id": employee_id,
@@ -441,7 +441,7 @@ class TestAdjustments:
 
     def test_pensionable_basic_increment(self, service: TaskRunService):
         employee_id = uuid7()
-        service._scope_adjustments(
+        service.scope_adjustments(
             [_adjustment(employee_id, "100000.00", AdjustmentComponent.BASIC)]
         )
 
@@ -468,7 +468,7 @@ class TestAdjustments:
     def test_pensionable_housing_decrement(self, service: TaskRunService):
         """D-21: a negative taxable adjustment reduces that month's PAYE"""
         employee_id = uuid7()
-        service._scope_adjustments(
+        service.scope_adjustments(
             [
                 _adjustment(
                     employee_id,
@@ -492,7 +492,7 @@ class TestAdjustments:
 
     def test_taxable_other_allowance_is_not_pensionable(self, service: TaskRunService):
         employee_id = uuid7()
-        service._scope_adjustments(
+        service.scope_adjustments(
             [_adjustment(employee_id, "60000.00", AdjustmentComponent.OTHER_ALLOWANCE)]
         )
 
@@ -508,7 +508,7 @@ class TestAdjustments:
 
     def test_bonus_adjustment_is_taxed_like_a_bonus(self, service: TaskRunService):
         employee_id = uuid7()
-        service._scope_adjustments(
+        service.scope_adjustments(
             [_adjustment(employee_id, "200000.00", AdjustmentComponent.BONUS)]
         )
 
@@ -524,7 +524,7 @@ class TestAdjustments:
     def test_reimbursement_adjustment_only_changes_net(self, service: TaskRunService):
         """R-50: non-taxable adjustments are added to net"""
         employee_id = uuid7()
-        service._scope_adjustments(
+        service.scope_adjustments(
             [_adjustment(employee_id, "30000.00", AdjustmentComponent.REIMBURSEMENT)]
         )
 
@@ -539,7 +539,7 @@ class TestAdjustments:
 
     def test_multiple_adjustments_are_combined(self, service: TaskRunService):
         employee_id = uuid7()
-        service._scope_adjustments(
+        service.scope_adjustments(
             [
                 _adjustment(employee_id, "100000.00", AdjustmentComponent.BASIC),
                 _adjustment(
@@ -567,7 +567,7 @@ class TestAdjustments:
     ):
         """D-21: monthly PAYE is floored at 0; R-51 net can go negative"""
         employee_id = uuid7()
-        service._scope_adjustments(
+        service.scope_adjustments(
             [
                 _adjustment(
                     employee_id,
@@ -591,7 +591,7 @@ class TestAdjustments:
     ):
         """D-21: pensionable pay is floored at 0"""
         employee_id = uuid7()
-        service._scope_adjustments(
+        service.scope_adjustments(
             [
                 _adjustment(
                     employee_id,
@@ -612,7 +612,7 @@ class TestAdjustments:
 
     def test_adjustments_apply_only_to_their_employee(self, service: TaskRunService):
         adjusted, other = uuid7(), uuid7()
-        service._scope_adjustments(
+        service.scope_adjustments(
             [_adjustment(adjusted, "100000.00", AdjustmentComponent.BASIC)]
         )
 
@@ -630,7 +630,7 @@ class TestAdjustments:
         employee_id = uuid7()
         joined = _pay(date(2026, 7, 1), version=1)
         raised = _pay(date(2026, 7, 16), version=2, basic=Decimal("360000.00"))
-        service._scope_adjustments(
+        service.scope_adjustments(
             [_adjustment(employee_id, "100000.00", AdjustmentComponent.BASIC)]
         )
 
@@ -660,7 +660,7 @@ class TestOneOffValues:
 
     def test_bonus_and_reimbursement_together(self, service: TaskRunService):
         employee_id = uuid7()
-        service._scope_one_off_values(
+        service.scope_one_off_values(
             [_one_off(employee_id, bonus="500000.00", reimbursement="20000.00")]
         )
 
@@ -676,7 +676,7 @@ class TestOneOffValues:
 
     def test_one_off_values_apply_only_to_their_employee(self, service: TaskRunService):
         with_bonus, without = uuid7(), uuid7()
-        service._scope_one_off_values([_one_off(with_bonus, bonus="500000.00")])
+        service.scope_one_off_values([_one_off(with_bonus, bonus="500000.00")])
 
         _full_month(service, without)
         slip = _one_slip(service)
@@ -690,8 +690,8 @@ class TestOneOffValues:
     ):
         """Step 3/7 of calculation order: bonus and taxable adjustments join"""
         employee_id = uuid7()
-        service._scope_one_off_values([_one_off(employee_id, bonus="500000.00")])
-        service._scope_adjustments(
+        service.scope_one_off_values([_one_off(employee_id, bonus="500000.00")])
+        service.scope_adjustments(
             [_adjustment(employee_id, "100000.00", AdjustmentComponent.BASIC)]
         )
 
@@ -718,7 +718,7 @@ class TestOneOffValues:
         employee_id = uuid7()
         joined = _pay(date(2026, 7, 1), version=1)
         raised = _pay(date(2026, 7, 16), version=2, basic=Decimal("360000.00"))
-        service._scope_one_off_values([_one_off(employee_id, bonus="500000.00")])
+        service.scope_one_off_values([_one_off(employee_id, bonus="500000.00")])
 
         service.calculate_run(
             employee_id,
@@ -761,14 +761,14 @@ class TestOneOffValues:
             )
         ]
         employee_service = MagicMock()
-        employee_service._get_organization_employees.return_value = [adjusted, plain]
+        employee_service.get_organization_employees.return_value = [adjusted, plain]
         payslip_service, segment_service = MagicMock(), MagicMock()
 
         service.start_run(payslip_service, employee_service, segment_service)
 
         payslips = {
             p["employee_id"]: p
-            for p in payslip_service._create_payslips.call_args.args[0]
+            for p in payslip_service.create_payslips.call_args.args[0]
         }
         adjusted_slip = payslips[str(adjusted.id)]
         plain_slip = payslips[str(plain.id)]
@@ -803,7 +803,7 @@ class TestStartRun:
             (run, _statutory_rule(), [], [])
         ]
         employee_service = MagicMock()
-        employee_service._get_organization_employees.return_value = [employee]
+        employee_service.get_organization_employees.return_value = [employee]
         payslip_service, segment_service = MagicMock(), MagicMock()
 
         service.start_run(payslip_service, employee_service, segment_service)
@@ -816,8 +816,8 @@ class TestStartRun:
             computation_status=ComputationStatus.CALCULATING,
         )
 
-        payslips = payslip_service._create_payslips.call_args.args[0]
-        segments = segment_service._create_payslip_segments.call_args.args[0]
+        payslips = payslip_service.create_payslips.call_args.args[0]
+        segments = segment_service.create_payslip_segments.call_args.args[0]
 
         assert len(payslips) == 1
         assert len(segments) == 1
@@ -846,12 +846,12 @@ class TestStartRun:
             (run, _statutory_rule(), [], [])
         ]
         employee_service = MagicMock()
-        employee_service._get_organization_employees.return_value = employees
+        employee_service.get_organization_employees.return_value = employees
         payslip_service, segment_service = MagicMock(), MagicMock()
 
         service.start_run(payslip_service, employee_service, segment_service)
 
-        payslips = payslip_service._create_payslips.call_args.args[0]
+        payslips = payslip_service.create_payslips.call_args.args[0]
 
         assert {p["employee_id"] for p in payslips} == {str(e.id) for e in employees}
         assert service._total_payslips == 3
@@ -866,9 +866,9 @@ class TestStartRun:
 
         service.start_run(payslip_service, employee_service, segment_service)
 
-        employee_service._get_organization_employees.assert_not_called()
-        payslip_service._create_payslips.assert_not_called()
-        segment_service._create_payslip_segments.assert_not_called()
+        employee_service.get_organization_employees.assert_not_called()
+        payslip_service.create_payslips.assert_not_called()
+        segment_service.create_payslip_segments.assert_not_called()
 
     def test_start_run_reraises_errors(
         self, service: TaskRunService, run_repo: MagicMock
@@ -879,15 +879,18 @@ class TestStartRun:
         with pytest.raises(RuntimeError):
             service.start_run(payslip_service, MagicMock(), segment_service)
 
-        payslip_service._create_payslips.assert_not_called()
+        payslip_service.create_payslips.assert_not_called()
 
 
-class TestUpdateRunStatus:
-    def test_update_run_status_delegates_to_repo(
+class TestGetRun:
+    def test_get_run_delegates_to_repo(
         self, service: TaskRunService, run_repo: MagicMock
     ):
-        service.update_run_status(ComputationStatus.FAILED)
+        run_repo.get_run.return_value = sentinel = object()
 
-        run_repo._update_run_status.assert_called_once_with(
-            service._org_id, service._run_id, ComputationStatus.FAILED
+        result = service.get_run()
+
+        assert result is sentinel
+        run_repo.get_run.assert_called_once_with(
+            id=service._run_id, organization_id=service._org_id
         )

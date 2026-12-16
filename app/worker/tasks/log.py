@@ -2,6 +2,7 @@ import psycopg2
 from celery.exceptions import Reject
 from sqlalchemy.orm import Session
 
+from app.api.repo.adjustment import AdjustmentLogRepository
 from app.api.repo.employee import EmployeeLogRepository
 from app.api.repo.redis import RedisRepository
 from app.api.repo.run_log import RunStateLogRepository, RunValueLogRepository
@@ -10,6 +11,7 @@ from app.core.enum import AppLog
 from app.core.exceptions import MaxRetriesError
 from app.worker import BaseTaskWithFailure, celery_app, get_db_session, get_redis_client
 lazy from app.api.services.log import (
+    AdjustmentLogService,
     EmployeeLogService,
     RunStateLogService,
     RunValueLogService,
@@ -20,6 +22,11 @@ SETTINGS = get_settings()
 
 LOG_EVENT = {
     AppLog.EMPLOYEE_LOG: (EmployeeLogService, EmployeeLogRepository, "employee_log"),
+    AppLog.ADJUSTMENT_LOG: (
+        AdjustmentLogService,
+        AdjustmentLogRepository,
+        "adjustment_log",
+    ),
     AppLog.RUN_STATE_LOG: (RunStateLogService, RunStateLogRepository, "run_state_log"),
     AppLog.RUN_VALUE_LOG: (RunValueLogService, RunValueLogRepository, "run_value_log"),
 }
@@ -50,7 +57,7 @@ def log_event(self, payload: dict):
         """retry for transient errors"""
         try:
             raise self.retry(
-                exc=MaxRetriesError(str(exc)), countdown=self._backoff_countdown()
+                exc=MaxRetriesError(str(exc)), countdown=self.backoff_countdown()
             )
         except MaxRetriesError as exc:
             raise Reject(exc, requeue=False)

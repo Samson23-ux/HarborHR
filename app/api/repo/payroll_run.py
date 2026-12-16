@@ -4,7 +4,7 @@ from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.api.models.adjustment import Adjustment
@@ -19,7 +19,7 @@ from app.api.schemas.payroll_run import (
     RunOneOffValueInDb,
 )
 from app.core.config import get_settings
-from app.core.enum import ComputationStatus, PayrollRunStatus
+from app.core.enum import AdjustmentStatus, ComputationStatus, PayrollRunStatus
 from app.utils import parse_iso_datetime
 
 SETTINGS = get_settings()
@@ -57,6 +57,8 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
             filter_conditions.append(
                 self.model.computation_status == filters["computation_status"]
             )
+        if filters.get("has_summary"):
+            filter_conditions.append(self.model.run_summary.is_not(None))
 
         return filter_conditions
 
@@ -157,15 +159,19 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
         res = await self.async_session.execute(stmt)
         return res.scalar()
 
-    def _adjustment_subquery(self, filters: dict):
-        return (
+    def _adjustment_subquery(self, per_run: bool, filters: dict):
+        stmt = (
             select(func.array_agg(Adjustment).label("adjustment"))
             .where(
                 Adjustment.organization_id == filters["organization_id"],
-                Adjustment.payroll_run_id == filters["id"],
+                Adjustment.status == AdjustmentStatus.PENDING,
             )
             .scalar_subquery()
         )
+
+        if per_run:
+            stmt = stmt.where(Adjustment.payroll_run_id == filters["id"])
+        return stmt
 
     def _one_off_subquery(self, filters: dict):
         return (
@@ -177,12 +183,12 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
             .scalar_subquery()
         )
 
-    def _run_with_details(self, **filters):
+    def _run_with_details(self, per_run: bool = False, **filters):
         return (
             select(
                 self.model,
                 StatutoryRule,
-                self._adjustment_subquery(filters),
+                self._adjustment_subquery(per_run, filters),
                 self._one_off_subquery(filters),
             )
             .join(StatutoryRule, self.model.statutory_rule_id == StatutoryRule.id)
@@ -190,7 +196,9 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
         )
 
     async def get_run_with_details(self, **filters):
-        res = await self.async_session.execute(self._run_with_details(**filters))
+        res = await self.async_session.execute(
+            self._run_with_details(per_run=True, **filters)
+        )
         return res.all()
 
     def sync_get_run_with_details(self, **filters):
@@ -208,14 +216,9 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
 
         return res.scalars().all()
 
-    def _update_run_status(
-        self, org_id: UUID, run_id: UUID, computation_status: ComputationStatus
-    ) -> PayrollRun | None:
+    def get_run(self, **filters) -> PayrollRun | None:
         res = self.sync_session.execute(
-            update(self.model)
-            .values(computation_status=computation_status, updated_at=datetime.now(UTC))
-            .where(self.model.id == run_id, self.model.organization_id == org_id)
-            .returning(self.model)
+            select(self.model).where(*self._get_filters(**filters))
         )
 
         return res.scalar()

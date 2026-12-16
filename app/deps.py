@@ -199,8 +199,10 @@ UnitOfWorkRepo = Annotated[UnitOfWorkRepository, Depends(get_unit_of_work)]
 
 # --------------------- Event Bus ------------------------------------ #
 
+
 async def get_event_bus(redis: RedisDep):
     return EventBus(async_redis=redis)
+
 
 EventBusDep = Annotated[EventBus, Depends(get_event_bus)]
 
@@ -221,12 +223,6 @@ async def get_employment_period_service(
     employment_period_repo: EmploymentPeriodRepo,
 ) -> EmploymentPeriodService:
     return EmploymentPeriodService(employment_period_repo=employment_period_repo)
-
-
-async def get_employee_pay_service(
-    employee_pay_repo: EmployeePayRepo,
-) -> EmployeePayService:
-    return EmployeePayService(employee_pay_repo=employee_pay_repo)
 
 
 async def get_email_service(email_repo: EmailRepo) -> EmailService:
@@ -250,9 +246,18 @@ async def get_statutory_rule_service(
 
 
 async def get_payroll_run_service(
-    payroll_run_repo: PayrollRunRepo,
+    payroll_run_repo: PayrollRunRepo, redis_repo: RedisRepo
 ) -> PayrollRunService:
-    return PayrollRunService(payroll_run_repo=payroll_run_repo)
+    return PayrollRunService(
+        payroll_run_repo=payroll_run_repo,
+        redis_repo=redis_repo,
+    )
+
+
+async def get_employee_pay_service(
+    employee_pay_repo: EmployeePayRepo,
+) -> EmployeePayService:
+    return EmployeePayService(employee_pay_repo=employee_pay_repo)
 
 
 async def get_run_one_off_value_service(
@@ -267,10 +272,10 @@ async def get_run_participant_service(
     return RunParticipantService(run_participant_repo=run_participant_repo)
 
 
-async def get_adjustment_service(
-    adjustment_repo: AdjustmentRepo,
-) -> AdjustmentService:
-    return AdjustmentService(adjustment_repo=adjustment_repo)
+async def get_adjustment_service(adjustment_repo: AdjustmentRepo) -> AdjustmentService:
+    return AdjustmentService(
+        adjustment_repo=adjustment_repo,
+    )
 
 
 async def get_idempotency_key_service(

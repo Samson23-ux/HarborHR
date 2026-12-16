@@ -31,7 +31,7 @@ def expire_invites(self):
 
         try:
             raise self.retry(
-                exc=MaxRetriesError(str(exc)), countdown=self._backoff_countdown()
+                exc=MaxRetriesError(str(exc)), countdown=self.backoff_countdown()
             )
         except MaxRetriesError as exc:
             raise Reject(exc, requeue=False)

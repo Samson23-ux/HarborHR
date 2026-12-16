@@ -48,7 +48,9 @@ class UserService:
             )
             raise ServerError() from exc
 
-    async def _get_user(self, with_role: bool = False, **filters) -> User | None:
+    async def get_user_or_none(
+        self, with_role: bool = False, **filters
+    ) -> User | None:
         return await self._user_repo.get_user_with_children(
             with_role=with_role, **filters
         )

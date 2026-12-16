@@ -9,7 +9,7 @@ from app.api.repo.employee import EmployeeRepository
 from app.api.repo.payroll_run import PayrollRunRepository
 from app.api.repo.payslip import PayslipRepository, PayslipSegmentRepository
 from app.api.repo.redis import RedisRepository
-from app.api.schemas.log import RunStateLogInDb
+from app.api.schemas.log import RunStateLogInDb, RunValueLogInDb
 from app.api.schemas.payroll_run import PayrollRunResponse
 from app.api.services.employee import EmployeeService
 from app.api.services.event_bus import EventBus
@@ -51,9 +51,14 @@ def calculate_run(self, run_id: str, org_id: str):
                 PayrollRunRepository(sync_session=session),
             )
 
-            run, previous_state = run_service.start_run(
+            result = run_service.start_run(
                 payslip_service, employee_service, segment_service
             )
+
+            if result is None:
+                return
+
+            run, previous_state, previous_run_values = result
             current_state = run.computation_status
 
             session.commit()
@@ -63,12 +68,6 @@ def calculate_run(self, run_id: str, org_id: str):
             )
 
             log_id = uuid7()
-            event.publish(
-                UUID(org_id),
-                log_id,
-                EventType.RUN_COMPLETED,
-                PayrollRunResponse.model_validate(run).model_dump(mode="json"),
-            )
 
             state_log = RunStateLogInDb(
                 id=log_id,
@@ -83,10 +82,45 @@ def calculate_run(self, run_id: str, org_id: str):
                 priority=1,
                 kwargs={
                     "payload": {
-                        "event": AppLog.RUN_VALUE_LOG,
-                        "data": state_log.model_dump(),
+                        "event": AppLog.RUN_STATE_LOG,
+                        "data": state_log.model_dump(mode="json"),
                     }
                 },
+            )
+
+            value_log = RunValueLogInDb(
+                reason="Run calculated",
+                organization_id=org_id,
+                payroll_run_id=run_id,
+                previous_values=previous_run_values,
+                current_values={
+                    "computation_status": current_state.value,
+                    "run_summary": run.run_summary,
+                    "started_at": run.started_at.isoformat()
+                    if run.started_at
+                    else None,
+                    "ended_at": run.ended_at.isoformat() if run.ended_at else None,
+                    "updated_at": run.updated_at.isoformat()
+                    if run.updated_at
+                    else None,
+                },
+            )
+
+            log_event.apply_async(
+                priority=1,
+                kwargs={
+                    "payload": {
+                        "event": AppLog.RUN_VALUE_LOG,
+                        "data": value_log.model_dump(mode="json"),
+                    }
+                },
+            )
+
+            event.publish(
+                UUID(org_id),
+                log_id,
+                EventType.RUN_COMPLETED,
+                PayrollRunResponse.model_validate(run).model_dump(mode="json"),
             )
     except (
         psycopg2.OperationalError,
@@ -98,15 +132,15 @@ def calculate_run(self, run_id: str, org_id: str):
 
         try:
             raise self.retry(
-                exc=MaxRetriesError(str(exc)), countdown=self._backoff_countdown()
+                exc=MaxRetriesError(str(exc)), countdown=self.backoff_countdown()
             )
         except MaxRetriesError as exc:
-            self._mark_run_as_failed(self.request.kwargs)
+            self.mark_run_as_failed(self.request.kwargs)
             raise Reject(exc, requeue=False)
     except Exception as exc:  # noqa: BLE001
         session.rollback()
 
-        self._mark_run_as_failed(self.request.kwargs)
+        self.mark_run_as_failed(self.request.kwargs)
         raise Reject(exc, requeue=False)
     finally:
         redis.close()
@@ -151,7 +185,7 @@ def recover_run(self):
 
         try:
             raise self.retry(
-                exc=MaxRetriesError(str(exc)), countdown=self._backoff_countdown()
+                exc=MaxRetriesError(str(exc)), countdown=self.backoff_countdown()
             )
         except MaxRetriesError as exc:
             raise Reject(exc, requeue=False)

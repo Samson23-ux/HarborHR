@@ -1,6 +1,6 @@
 import random
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid7
 
 import sentry_sdk
 import sentry_sdk.logger as sentry_logger
@@ -9,12 +9,15 @@ from sqlalchemy.orm import Session
 from app.api.models.email import Email
 from app.api.repo.email import EmailRepository
 from app.api.repo.payroll_run import PayrollRunRepository
+from app.api.repo.redis import RedisRepository
+from app.api.schemas.log import RunStateLogInDb, RunValueLogInDb
 from app.api.schemas.payroll_run import PayrollRunResponse
 from app.api.services.email import EmailService
 from app.api.services.event_bus import EventBus
 from app.api.services.task_run import TaskRunService
-from app.core.enum import ComputationStatus, EmailStatus, EventType
+from app.core.enum import AppLog, ComputationStatus, EmailStatus, EventType
 from app.worker import celery_app, get_db_session, get_redis_client
+lazy from app.worker.tasks.log import log_event
 
 
 class BaseTaskWithFailure(celery_app.Task):
@@ -33,7 +36,7 @@ class BaseTaskWithFailure(celery_app.Task):
     # maximum retry backoff - ten minute
     retry_backoff_max = 600
 
-    def _backoff_countdown(self):
+    def backoff_countdown(self):
         retries = self.request.retries
         countdown = min(self.retry_backoff * (2**retries), self.retry_backoff_max)
 
@@ -41,7 +44,7 @@ class BaseTaskWithFailure(celery_app.Task):
             countdown = random.randrange(int(countdown * 0.5), int(countdown * 1.5))
         return countdown
 
-    def _handle_failure(self, kwargs):
+    def handle_failure(self, kwargs):
         session: Session = get_db_session()
         email_service = EmailService(email_repo=EmailRepository(sync_session=session))
 
@@ -59,27 +62,88 @@ class BaseTaskWithFailure(celery_app.Task):
         finally:
             session.close()
 
-    def _mark_run_as_failed(self, kwargs):
+    def mark_run_as_failed(self, kwargs):
         redis = get_redis_client()
         session: Session = get_db_session()
 
         event = EventBus(sync_redis=redis)
-        run_service = TaskRunService(
-            run_repo=PayrollRunRepository(sync_session=session)
-        )
 
         try:
             run_id = kwargs.get("run_id")
             org_id = kwargs.get("org_id")
 
-            run = run_service.update_run_status(
-                org_id, run_id, ComputationStatus.FAILED
+            if not run_id or not org_id:
+                return
+
+            run_uuid, org_uuid = UUID(run_id), UUID(org_id)
+
+            run_service = TaskRunService(
+                org_id=org_uuid,
+                run_id=run_uuid,
+                redis_repo=RedisRepository(sync_redis=redis),
+                run_repo=PayrollRunRepository(sync_session=session),
             )
-            session.commit()
+
+            run = run_service.get_run()
 
             if run:
+                previous_state = run.computation_status
+                previous_updated_at = run.updated_at
+
+                run.updated_at = datetime.now(UTC)
+                run.computation_status = ComputationStatus.FAILED
+
+                session.commit()
+
+                log_id = uuid7()
+                state_log = RunStateLogInDb(
+                    id=log_id,
+                    reason="Run failed",
+                    organization_id=org_uuid,
+                    payroll_run_id=run_uuid,
+                    current_value=run.computation_status,
+                    previous_value=previous_state,
+                )
+
+                log_event.apply_async(
+                    priority=1,
+                    kwargs={
+                        "payload": {
+                            "event": AppLog.RUN_STATE_LOG,
+                            "data": state_log.model_dump(mode="json"),
+                        }
+                    },
+                )
+
+                value_log = RunValueLogInDb(
+                    reason="Run calculation failed",
+                    organization_id=org_uuid,
+                    payroll_run_id=run_uuid,
+                    previous_values={
+                        "computation_status": previous_state.value,
+                        "updated_at": previous_updated_at.isoformat()
+                        if previous_updated_at
+                        else None,
+                    },
+                    current_values={
+                        "computation_status": run.computation_status.value,
+                        "updated_at": run.updated_at.isoformat(),
+                    },
+                )
+
+                log_event.apply_async(
+                    priority=1,
+                    kwargs={
+                        "payload": {
+                            "event": AppLog.RUN_VALUE_LOG,
+                            "data": value_log.model_dump(mode="json"),
+                        }
+                    },
+                )
+
                 event.publish(
-                    UUID(run_id),
+                    org_uuid,
+                    log_id,
                     EventType.RUN_FAILED,
                     PayrollRunResponse.model_validate(run).model_dump(mode="json"),
                 )
@@ -89,8 +153,8 @@ class BaseTaskWithFailure(celery_app.Task):
             sentry_sdk.capture_exception(exc)
             sentry_logger.error(
                 "Error occurred while updating payroll run {run_id} status",
-                run_id=run_id,
-                details={"org_id": org_id},
+                run_id=kwargs.get("run_id"),
+                details={"org_id": kwargs.get("org_id")},
             )
         finally:
             redis.close()

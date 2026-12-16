@@ -5,9 +5,11 @@ import sentry_sdk
 import sentry_sdk.logger as sentry_logger
 
 from app.api.models.run_log import RunStateLog
+from app.api.repo.adjustment import AdjustmentLogRepository
 from app.api.repo.employee import EmployeeLogRepository
 from app.api.repo.run_log import RunStateLogRepository, RunValueLogRepository
 from app.api.schemas.log import (
+    AdjustmentLogInDb,
     EmployeeLogInDb,
     RunStateLogInDb,
     RunValueLogInDb,
@@ -36,6 +38,27 @@ class EmployeeLogService:
             raise ServerError() from exc
 
 
+class AdjustmentLogService:
+    def __init__(self, repo: AdjustmentLogRepository):
+        self._repo = repo
+
+    def adjustment_log(self, data: dict):
+        try:
+            log: AdjustmentLogInDb = AdjustmentLogInDb.model_validate(data)
+
+            self._repo.sync_add(entity=log)
+            self._repo.sync_session.commit()
+        except Exception as exc:
+            self._repo.sync_session.rollback()
+
+            sentry_sdk.capture_exception(exc)
+            sentry_logger.error(
+                "Error occurred while saving adjustment log to db",
+                details={"org_id": data["organization_id"], "reason": data["reason"]},
+            )
+            raise ServerError() from exc
+
+
 class RunValueLogService:
     def __init__(self, repo: RunValueLogRepository):
         self._repo = repo
@@ -43,10 +66,12 @@ class RunValueLogService:
     @staticmethod
     def _prepare(data: list[dict] | dict) -> list[dict]:
         if isinstance(data, list):
-            return data
+            return [
+                RunValueLogInDb.model_validate(item).model_dump() for item in data
+            ]
 
         if "values" not in data:
-            return [data]
+            return [RunValueLogInDb.model_validate(data).model_dump()]
 
         reason = data["reason"]
         return [

@@ -1,4 +1,4 @@
-from app.api.models.adjustment import Adjustment
+from app.api.models.adjustment import Adjustment, AdjustmentLog
 from app.api.models.email import Email
 from app.api.models.employee import (
     Employee,
@@ -19,6 +19,7 @@ from app.api.models.user import User
 
 __all__ = [
     "Adjustment",
+    "AdjustmentLog",
     "Email",
     "Employee",
     "EmployeeLog",

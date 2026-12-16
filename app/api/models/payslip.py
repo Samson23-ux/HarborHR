@@ -62,7 +62,9 @@ class Payslip(Base):
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
 
-    segments: Mapped[PayslipSegment] = relationship("PayslipSegment", viewonly=True)
+    segments: Mapped[list["PayslipSegment"]] = relationship(  # noqa: UP037
+        "PayslipSegment", viewonly=True
+    )
 
     __table_args__ = (
         PrimaryKeyConstraint("id", name="payslip_pk"),

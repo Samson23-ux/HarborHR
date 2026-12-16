@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from app.api.schemas.response import Error, ErrorResponse
 from app.core.exceptions import (
     ActiveEmploymentPeriodError,
+    AdjustmentRunNotFinalError,
     ApproverNotEligibleError,
     AuthenticationError,
     AuthorizationError,
@@ -366,6 +367,20 @@ class ExceptionHandler:
                     "message": (
                         "The payroll run can't be submitted because some employees "
                         "have a negative net pay. See details."
+                    ),
+                },
+            ),
+        )
+
+        self._app.add_exception_handler(
+            exc_class_or_status_code=AdjustmentRunNotFinalError,
+            handler=create_exception_handler(
+                status_code=409,
+                detail={
+                    "status": "error",
+                    "message": (
+                        "An adjustment can only correct an approved or paid "
+                        "payroll run."
                     ),
                 },
             ),

@@ -48,7 +48,7 @@ class RunValueLog(Base):
     )
     previous_values: Mapped[dict | None] = mapped_column(JSONB)
     current_values: Mapped[dict] = mapped_column(JSONB)
-    created_by: Mapped[uuid.UUID] = mapped_column(
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
         ForeignKey(
             "users.id", name="run_value_log_created_by_fk", ondelete="RESTRICT"

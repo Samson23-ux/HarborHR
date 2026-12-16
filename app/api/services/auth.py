@@ -412,7 +412,7 @@ class AuthService:
         user_service: UserService,
         email_verify: EmailVerify,
     ):
-        existing_user: User | None = await user_service._get_user(
+        existing_user: User | None = await user_service.get_user_or_none(
             email=email_verify.email, with_role=True
         )
 
@@ -469,7 +469,7 @@ class AuthService:
         if otp_resend.otp_purpose == OtpPurpose.ACCOUNT_REACTIVATION:
             filters["is_active"] = False
 
-        existing_user: User | None = await self._user_service._get_user(**filters)
+        existing_user: User | None = await self._user_service.get_user_or_none(**filters)
 
         if not existing_user:
             sentry_logger.warning("User not found for resend otp")
@@ -503,7 +503,7 @@ class AuthService:
         self, email_login: EmailLogin, user_service: UserService, security: Security
     ):
         user_email: str = email_login.email
-        existing_user: User | None = await user_service._get_user(
+        existing_user: User | None = await user_service.get_user_or_none(
             email=user_email, is_verified=True, is_active=True
         )
 
@@ -557,7 +557,7 @@ class AuthService:
 
         user_id = claims.get("sub")
 
-        existing_user: User | None = await user_service._get_user(
+        existing_user: User | None = await user_service.get_user_or_none(
             id=user_id, is_verified=True, is_active=True
         )
 

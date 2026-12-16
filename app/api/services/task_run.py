@@ -52,14 +52,14 @@ class TaskRunService:
         self._total_deductions = Decimal("0.00")
         self._total_net = Decimal("0.00")
 
-    def _scope_one_off_values(self, one_off_values):
+    def scope_one_off_values(self, one_off_values):
         for o in one_off_values:
             self._per_employee_one_off_values[o["employee_id"]] = {
                 "bonus": o["bonus"],
                 "reimbursement": o["reimbursement"],
             }
 
-    def _scope_adjustments(self, adjustments):
+    def scope_adjustments(self, adjustments):
         for a in adjustments:
             employee_id = a["employee_id"]
             value = {
@@ -75,7 +75,7 @@ class TaskRunService:
             else:
                 self._per_employee_adjustments[employee_id] = [value]
 
-    def _get_employment_period_days(
+    def get_employment_period_days(
         self, run_period: date, periods: list[EmploymentPeriod]
     ) -> list[tuple[EmploymentPeriod, int]]:
         latest_period = periods[0]
@@ -107,7 +107,7 @@ class TaskRunService:
 
         return period
 
-    def _get_employee_pay(self, run_period: date, pay: list[EmployeePay]):
+    def get_employee_pay(self, run_period: date, pay: list[EmployeePay]):
         if pay[0].effective_from.month < run_period.month:
             return [pay[0]]
 
@@ -199,7 +199,7 @@ class TaskRunService:
             monthly_paye=monthly_paye,
         )
 
-    def _update_summary_counter(
+    def update_summary_counter(
         self,
         gross: Decimal,
         employee_pension: Decimal,
@@ -423,7 +423,7 @@ class TaskRunService:
         payslip_service: PayslipService,
         employee_service: EmployeeService,
         segment_service: PayslipSegmentService,
-    ) -> tuple[PayrollRun, ComputationStatus]:
+    ) -> tuple[PayrollRun, ComputationStatus, dict] | None:
         self._run_repo.set_org_id_sync(self._org_id)
         run_started_at = datetime.now(UTC)
 
@@ -440,17 +440,28 @@ class TaskRunService:
 
                 run = row[0]
                 previous_state = run.computation_status
+                previous_run_values = {
+                    "computation_status": previous_state.value,
+                    "run_summary": getattr(run, "run_summary", None),
+                    "started_at": run.started_at.isoformat()
+                    if run.started_at
+                    else None,
+                    "ended_at": run.ended_at.isoformat() if run.ended_at else None,
+                    "updated_at": run.updated_at.isoformat()
+                    if run.updated_at
+                    else None,
+                }
 
                 employees: Sequence[Employee] = (
-                    employee_service._get_organization_employees(
+                    employee_service.get_organization_employees(
                         run_period=run.period,
                         organization_id=self._org_id,
                         is_active=True,
                     )
                 )
 
-                self._scope_adjustments(row[2])
-                self._scope_one_off_values(row[3])
+                self.scope_adjustments(row[2])
+                self.scope_one_off_values(row[3])
 
                 run, statutory_rule = row[0], row[1]
 
@@ -458,8 +469,8 @@ class TaskRunService:
                 last_heartbeat_at = datetime.now(UTC)
 
                 for e in employees:
-                    employee_pay = self._get_employee_pay(run.period, e.employee_pay)
-                    employment_periods = self._get_employment_period_days(
+                    employee_pay = self.get_employee_pay(run.period, e.employee_pay)
+                    employment_periods = self.get_employment_period_days(
                         run.period, e.employment_periods
                     )
 
@@ -482,7 +493,7 @@ class TaskRunService:
                         monthrange(run.period.year, run.period.month)[1],
                     )
 
-                    self._update_summary_counter(
+                    self.update_summary_counter(
                         employee_numbers["gross"],
                         employee_numbers["employee_pension"],
                         employee_numbers["employer_pension"],
@@ -511,10 +522,10 @@ class TaskRunService:
                     total_net=self._total_net,
                 ).model_dump(mode="json")
 
-                payslip_service._create_payslips(self._payslips)
-                segment_service._create_payslip_segments(self._segments)
+                payslip_service.create_payslips(self._payslips)
+                segment_service.create_payslip_segments(self._segments)
 
-                return run, previous_state
+                return run, previous_state, previous_run_values
         except Exception as exc:
             sentry_sdk.capture_exception(exc)
             sentry_logger.error(
@@ -597,9 +608,5 @@ class TaskRunService:
             "other_deduction": slip.other_deduction or Decimal("0.00"),
         }
 
-    def update_run_status(
-        self, computation_status: ComputationStatus
-    ) -> PayrollRun | None:
-        return self._run_repo._update_run_status(
-            self._org_id, self._run_id, computation_status
-        )
+    def get_run(self) -> PayrollRun | None:
+        return self._run_repo.get_run(id=self._run_id, organization_id=self._org_id)

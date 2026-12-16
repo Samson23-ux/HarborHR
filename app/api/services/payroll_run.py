@@ -12,11 +12,13 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from app.api.models.idempotency import RequestIdempotencyKey
 from app.api.models.payroll_run import PayrollRun
 from app.api.models.user import User
+from app.api.repo.adjustment import AdjustmentRepository
 from app.api.repo.idempotency import (
     RequestIdempotencyKeyRepository as IdempotencyRepository,
 )
 from app.api.repo.payroll_run import PayrollRunRepository, RunOneOffValueRepository
 from app.api.repo.payslip import PayslipRepository
+from app.api.repo.redis import RedisRepository
 from app.api.repo.run_participant import RunParticipantRepository
 from app.api.repo.statutory_rules import StatutoryRuleRepository
 from app.api.repo.uow import UnitOfWorkRepository
@@ -27,8 +29,10 @@ from app.api.schemas.payroll_run import (
     PayrollRunCreate,
     PayrollRunInDb,
     PayrollRunListQuery,
+    PayrollRunRemittance,
     PayrollRunResponse,
     PayrollRunSummary,
+    PayrollRunSummaryItem,
     PayrollRunWithDetails,
     RunOneOffValueCreate,
     RunOneOffValueInDb,
@@ -43,6 +47,7 @@ from app.api.schemas.payslip import (
 )
 from app.api.schemas.statutory_rules import StatutoryRuleResponse
 from app.api.schemas.user import CachedUser
+from app.api.services.adjustment import AdjustmentService
 from app.api.services.idempotency import (
     RequestIdempotencyKeyService as IdempotencyService,
 )
@@ -50,7 +55,12 @@ from app.api.services.payslip import PayslipService
 from app.api.services.run_participant import RunParticipantService
 from app.api.services.statutory_rules import StatutoryRuleService
 from app.core.config import get_settings
-from app.core.enum import AppLog, ComputationStatus, ParticipantAction, PayrollRunStatus
+from app.core.enum import (
+    AppLog,
+    ComputationStatus,
+    ParticipantAction,
+    PayrollRunStatus,
+)
 from app.core.exceptions import (
     ApproverNotEligibleError,
     IdempotencyKeyReusedError,
@@ -73,9 +83,14 @@ FK_KEY_ERROR_RE = r"Key \((\w+)\)=\((.+?)\)"
 
 
 class PayrollRunService:
-    def __init__(self, payroll_run_repo: PayrollRunRepository):
+    def __init__(
+        self,
+        payroll_run_repo: PayrollRunRepository,
+        redis_repo: RedisRepository,
+    ):
         self._uow = None
         self._payroll_run_repo = payroll_run_repo
+        self._redis_repo = redis_repo
 
     def _uow_start_run(self, uow: UnitOfWorkRepository):
         self._uow = uow
@@ -95,9 +110,13 @@ class PayrollRunService:
 
         idempotency_repo = self._uow.repo(IdempotencyRepository)
         participant_repo = self._uow.repo(RunParticipantRepository)
+        adjustment_repo = self._uow.repo(AdjustmentRepository)
 
         self._idempotency_service = IdempotencyService(idempotency_repo)
         self._participant_service = RunParticipantService(participant_repo)
+        self._adjustment_service = AdjustmentService(
+            adjustment_repo=adjustment_repo,
+        )
 
     def _uow_submit_run(self, uow: UnitOfWorkRepository):
         self._uow = uow
@@ -110,7 +129,7 @@ class PayrollRunService:
         self._idempotency_service = IdempotencyService(idempotency_repo)
         self._participant_service = RunParticipantService(participant_repo)
 
-    async def _run_payload(self, org_id: UUID, run_id: UUID):
+    async def run_payload(self, org_id: UUID, run_id: UUID):
         period = datetime.now(ZoneInfo(SETTINGS.DEFAULT_TIMEZONE)).date()
         return PayrollRunInDb(
             id=run_id,
@@ -331,6 +350,13 @@ class PayrollRunService:
             )
             raise ServerError() from exc
 
+    async def get_latest_finalized_run(
+        self, curr_user: User | CachedUser
+    ) -> PayrollRun | None:
+        org_id = curr_user.organization_id
+        await self._payroll_run_repo.set_org_id_async(org_id)
+        return await self._payroll_run_repo.get_latest_finalized_run(org_id)
+
     async def get_run_with_details(
         self,
         run_id: UUID,
@@ -391,6 +417,191 @@ class PayrollRunService:
                 details={"org_id": org_id},
             )
             raise ServerError() from exc
+
+    async def get_run_summary(
+        self, curr_user: User | CachedUser, run_id: UUID
+    ) -> PayrollRunSummary:
+        org_id = curr_user.organization_id
+        await self._payroll_run_repo.set_org_id_async(org_id)
+
+        try:
+            run: PayrollRun | None = await self._payroll_run_repo.get_record(
+                id=run_id, organization_id=org_id
+            )
+
+            if not run or not run.run_summary:
+                sentry_logger.warning(
+                    "Payroll run summary not found for run {run_id}",
+                    run_id=run_id,
+                    details={"org_id": org_id},
+                )
+                raise NotFoundError(entity="Payroll run summary")
+
+            sentry_logger.info(
+                "Payroll run summary {run_id} retrieved",
+                run_id=run_id,
+                details={"org_id": org_id},
+            )
+            return PayrollRunSummary.model_validate(run.run_summary)
+        except NotFoundError:
+            raise
+        except Exception as exc:
+            sentry_sdk.capture_exception(exc)
+            sentry_logger.error(
+                "Error occurred while retrieving payroll run summary",
+                run_id=run_id,
+                details={"org_id": org_id},
+            )
+            raise ServerError() from exc
+
+    async def get_run_summaries(
+        self,
+        curr_user: User | CachedUser,
+        list_query: PayrollRunListQuery,
+    ) -> tuple[list[PayrollRunSummaryItem], str | None]:
+        org_id = curr_user.organization_id
+        await self._payroll_run_repo.set_org_id_async(org_id)
+
+        try:
+            filters: dict = list_query.model_dump(
+                exclude={"limit", "sort", "cursor"}, exclude_none=True
+            )
+            filters["organization_id"] = org_id
+            filters["has_summary"] = True
+
+            records: dict = await self._payroll_run_repo.get_runs(list_query, **filters)
+
+            cursor, runs = records.get("cursor"), records.get("data")
+
+            if not runs:
+                sentry_logger.warning(
+                    "Payroll run summaries not found",
+                    details={"org_id": org_id},
+                )
+                raise NotFoundError(entity="Payroll run summaries")
+
+            summaries = []
+            for run in runs:
+                summary = PayrollRunSummary.model_validate(run.run_summary)
+                summaries.append(
+                    PayrollRunSummaryItem(
+                        **summary.model_dump(),
+                        run_id=run.id,
+                        period=run.period,
+                        run_status=run.run_status,
+                    )
+                )
+
+            sentry_logger.info(
+                "Payroll run summaries retrieved",
+                details={"org_id": org_id},
+            )
+            return summaries, cursor
+        except NotFoundError:
+            raise
+        except Exception as exc:
+            sentry_sdk.capture_exception(exc)
+            sentry_logger.error(
+                "Error occurred while retrieving payroll run summaries",
+                details={"org_id": org_id},
+            )
+            raise ServerError() from exc
+
+    async def get_run_remittance(
+        self, curr_user: User | CachedUser, run_id: UUID
+    ) -> PayrollRunRemittance:
+        org_id = curr_user.organization_id
+        await self._payroll_run_repo.set_org_id_async(org_id)
+
+        try:
+            run: PayrollRun | None = await self._payroll_run_repo.get_record(
+                id=run_id, organization_id=org_id
+            )
+
+            if not run or not run.run_summary:
+                sentry_logger.warning(
+                    "Payroll run remittance not found for run {run_id}",
+                    run_id=run_id,
+                    details={"org_id": org_id},
+                )
+                raise NotFoundError(entity="Payroll run remittance")
+
+            sentry_logger.info(
+                "Payroll run remittance {run_id} retrieved",
+                run_id=run_id,
+                details={"org_id": org_id},
+            )
+            return self._to_remittance(run)
+        except NotFoundError:
+            raise
+        except Exception as exc:
+            sentry_sdk.capture_exception(exc)
+            sentry_logger.error(
+                "Error occurred while retrieving payroll run remittance",
+                run_id=run_id,
+                details={"org_id": org_id},
+            )
+            raise ServerError() from exc
+
+    async def get_run_remittances(
+        self,
+        curr_user: User | CachedUser,
+        list_query: PayrollRunListQuery,
+    ) -> tuple[list[PayrollRunRemittance], str | None]:
+        org_id = curr_user.organization_id
+        await self._payroll_run_repo.set_org_id_async(org_id)
+
+        try:
+            filters: dict = list_query.model_dump(
+                exclude={"limit", "sort", "cursor"}, exclude_none=True
+            )
+            filters["organization_id"] = org_id
+            filters["has_summary"] = True
+
+            records: dict = await self._payroll_run_repo.get_runs(list_query, **filters)
+
+            cursor, runs = records.get("cursor"), records.get("data")
+
+            if not runs:
+                sentry_logger.warning(
+                    "Payroll run remittances not found",
+                    details={"org_id": org_id},
+                )
+                raise NotFoundError(entity="Payroll run remittances")
+
+            remittances = [self._to_remittance(run) for run in runs]
+
+            sentry_logger.info(
+                "Payroll run remittances retrieved",
+                details={"org_id": org_id},
+            )
+            return remittances, cursor
+        except NotFoundError:
+            raise
+        except Exception as exc:
+            sentry_sdk.capture_exception(exc)
+            sentry_logger.error(
+                "Error occurred while retrieving payroll run remittances",
+                details={"org_id": org_id},
+            )
+            raise ServerError() from exc
+
+    @staticmethod
+    def _to_remittance(run: PayrollRun) -> PayrollRunRemittance:
+        summary = PayrollRunSummary.model_validate(run.run_summary)
+        total_pension = summary.total_employee_pension + summary.total_employer_pension
+        return PayrollRunRemittance(
+            run_id=run.id,
+            period=run.period,
+            run_status=run.run_status,
+            statutory_rule_id=run.statutory_rule_id,
+            payslip_count=summary.total_payslips,
+            total_paye=summary.total_paye,
+            total_employee_pension=summary.total_employee_pension,
+            total_employer_pension=summary.total_employer_pension,
+            total_pension=total_pension,
+            total_remittance=total_pension + summary.total_paye,
+        )
 
     async def get_run_payslips(
         self,
@@ -570,7 +781,7 @@ class PayrollRunService:
                 )
                 raise PreviousRunOpenError(open_run)
 
-            run_in_db = await self._run_payload(org_id, run_id)
+            run_in_db = await self.run_payload(org_id, run_id)
             created_run: PayrollRun | None = await self._payroll_run_repo.create_run(
                 run_in_db
             )
@@ -1197,6 +1408,12 @@ class PayrollRunService:
                 )
                 raise ApproverNotEligibleError()
 
+            adjustment_logs = await self._adjustment_service.apply_pending_adjustments(
+                organization_id=org_id,
+                user_id=user_id,
+                run_id=run_id,
+            )
+
             run.run_status = PayrollRunStatus.APPROVED
             run.updated_at = datetime.now(UTC)
 
@@ -1220,6 +1437,8 @@ class PayrollRunService:
                 PayrollRunStatus.IN_REVIEW,
                 PayrollRunStatus.APPROVED,
             )
+
+            self._adjustment_service.log_adjustments(adjustment_logs)
 
             sentry_logger.info(
                 "Payroll run {run_id} approved",

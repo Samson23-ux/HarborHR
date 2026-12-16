@@ -1,6 +1,5 @@
-from calendar import monthrange
 from collections.abc import Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from uuid import UUID, uuid7
 
 import sentry_sdk
@@ -11,7 +10,6 @@ from app.api.models.user import User
 from app.api.repo.employee import EmployeeRepository
 from app.api.repo.employee_pay import EmployeePayRepository
 from app.api.repo.employment_period import EmploymentPeriodRepository
-from app.api.repo.payroll_run import PayrollRunRepository
 from app.api.repo.redis import RedisRepository
 from app.api.repo.role import RoleRepository
 from app.api.repo.uow import UnitOfWorkRepository
@@ -20,21 +18,12 @@ from app.api.schemas.employee import (
     EmployeeCreate,
     EmployeeInDb,
     EmployeeListQuery,
-    EmployeePayInDb,
     EmployeePayResponse,
-    EmployeePayVoid,
     EmployeeResponse,
     EmployeeResponseWithDetails,
     EmployeeSearchQuery,
     EmployeeUpdate,
     EmploymentPeriodResponse,
-    EmploymentPeriodUpdate,
-)
-from app.api.schemas.employee import (
-    EmployeePay as EmployeePaySchema,
-)
-from app.api.schemas.employee import (
-    EmploymentPeriod as EmploymentPeriodSchema,
 )
 from app.api.schemas.log import EmployeeLogInDb
 from app.api.schemas.user import CachedUser, UserResponse
@@ -44,12 +33,8 @@ from app.api.services.role import RoleService
 from app.api.services.user import UserService
 from app.core.enum import AppLog
 from app.core.exceptions import (
-    ActiveEmploymentPeriodError,
-    EmployeePayExistsError,
-    EmployeePayVoidNotAllowedError,
     EntityExistsError,
     InvalidEmployeePayEffectiveFromError,
-    InvalidEmploymentPeriodError,
     NotFoundError,
     ServerError,
     UserLinkedError,
@@ -100,7 +85,7 @@ class EmployeeService:
     async def _link_employee_to_user(
         self, admin: UUID, org_id: UUID, user_id: UUID, employee_id: UUID
     ):
-        user: User | None = await self._user_service._get_user(
+        user: User | None = await self._user_service.get_user_or_none(
             with_role=True,
             id=user_id,
             is_verified=True,
@@ -293,14 +278,14 @@ class EmployeeService:
                 )
 
             period: EmploymentPeriod = (
-                await self._period_service._create_employment_period(
+                await self._period_service.create_employment_period_record(
                     employee_id,
                     org_id,
                     employee_create.employment_period,
                 )
             )
 
-            pay: EmployeePay = await self._pay_service._create_employee_pay(
+            pay: EmployeePay = await self._pay_service.create_employee_pay_record(
                 employee_id,
                 org_id,
                 user_id,
@@ -428,8 +413,29 @@ class EmployeeService:
             )
             raise ServerError() from exc
 
-    async def _get_employee(self, **filters):
+    async def get_employee_or_none(self, **filters):
         return await self._employee_repo.get_employee(**filters)
+
+    async def get_employee_record(
+        self, curr_user: User | CachedUser, employee_id: UUID
+    ) -> Employee:
+        org_id = curr_user.organization_id
+        await self._set_current_org(org_id)
+
+        employee = await self._employee_repo.get_employee(
+            id=employee_id,
+            organization_id=org_id,
+        )
+
+        if not employee:
+            sentry_logger.warning(
+                "Employee not found with id {employee_id}",
+                employee_id=employee_id,
+                details={"org_id": org_id},
+            )
+            raise NotFoundError(entity="Employee")
+
+        return employee
 
     async def get_employee(
         self, curr_user: User | CachedUser, employee_id: UUID, details: bool
@@ -536,370 +542,6 @@ class EmployeeService:
             sentry_sdk.capture_exception(exc)
             sentry_logger.error(
                 "Error occurred while updating employee {employee_id}",
-                employee_id=employee_id,
-                details={"org_id": org_id},
-            )
-            raise ServerError() from exc
-
-    async def create_employee_pay(
-        self,
-        curr_user: User | CachedUser,
-        employee_id: UUID,
-        employee_pay: EmployeePaySchema,
-        uow: UnitOfWorkRepository,
-    ) -> EmployeePayResponse:
-        org_id = curr_user.organization_id
-        user_id = curr_user.id
-
-        await self._set_current_org(org_id)
-        pay_repo: EmployeePayRepository = uow.repo(EmployeePayRepository)
-        run_repo: PayrollRunRepository = uow.repo(PayrollRunRepository)
-
-        try:
-            latest_run = await run_repo.get_latest_finalized_run(org_id)
-
-            if latest_run:
-                run_period_last_day = date(
-                    latest_run.period.year,
-                    latest_run.period.month,
-                    monthrange(latest_run.period.year, latest_run.period.month)[1],
-                )
-
-                if employee_pay.effective_from > run_period_last_day:
-                    sentry_logger.warning(
-                        "Pay effective_from is after the latest approved or paid "
-                        "run period",
-                        effective_from=employee_pay.effective_from,
-                        details={"org_id": org_id},
-                    )
-                    raise InvalidEmployeePayEffectiveFromError(
-                        reason=(
-                            "effective_from must be on or before the last day of "
-                            "the latest approved or paid payroll run's period"
-                        )
-                    )
-
-            pay_in_db = EmployeePayInDb(
-                employee_id=employee_id,
-                organization_id=org_id,
-                created_by=user_id,
-                **employee_pay.model_dump(),
-            )
-
-            pay_db: EmployeePay | None = await pay_repo.create_employee_pay(
-                pay_in_db,
-                employee_id=employee_id,
-                organization_id=org_id,
-            )
-
-            if not pay_db:
-                sentry_logger.warning(
-                    "Pay with effective_from {effective_from} already exists for "
-                    "employee {employee_id}",
-                    effective_from=employee_pay.effective_from,
-                    employee_id=employee_id,
-                    details={"org_id": org_id},
-                )
-                raise EmployeePayExistsError(effective_from=employee_pay.effective_from)
-
-            await pay_repo.commit()
-            await pay_repo.refresh(pay_db)
-
-            self._log_employee(
-                EmployeeLogInDb(
-                    reason=f"Employee pay version {pay_db.version} created for "
-                    f"employee {employee_id}",
-                    current_values=EmployeePayResponse.model_validate(
-                        pay_db
-                    ).model_dump(mode="json"),
-                    organization_id=org_id,
-                    created_by=user_id,
-                    employee_id=employee_id,
-                )
-            )
-
-            sentry_logger.info(
-                "Pay for employee {employee_id} created",
-                employee_id=employee_id,
-                details={"org_id": org_id},
-            )
-            return EmployeePayResponse.model_validate(pay_db)
-        except EmployeePayExistsError, InvalidEmployeePayEffectiveFromError:
-            raise
-        except Exception as exc:
-            await pay_repo.rollback()
-
-            sentry_sdk.capture_exception(exc)
-            sentry_logger.error(
-                "Error occurred while creating pay for employee {employee_id}",
-                employee_id=employee_id,
-                details={"org_id": org_id},
-            )
-            raise ServerError() from exc
-
-    async def void_employee_pay(
-        self,
-        curr_user: User | CachedUser,
-        employee_id: UUID,
-        pay_id: UUID,
-        employee_pay_void: EmployeePayVoid,
-        uow: UnitOfWorkRepository,
-    ) -> EmployeePayResponse:
-        org_id = curr_user.organization_id
-        user_id = curr_user.id
-
-        await self._set_current_org(org_id)
-        pay_repo: EmployeePayRepository = uow.repo(EmployeePayRepository)
-        run_repo: PayrollRunRepository = uow.repo(PayrollRunRepository)
-
-        try:
-            pay: EmployeePay | None = await pay_repo.get_record(
-                id=pay_id,
-                employee_id=employee_id,
-                organization_id=org_id,
-            )
-
-            if not pay:
-                sentry_logger.warning(
-                    "Pay {pay_id} not found for employee {employee_id}",
-                    pay_id=pay_id,
-                    employee_id=employee_id,
-                    details={"org_id": org_id},
-                )
-                raise NotFoundError(entity="EmployeePay")
-
-            if pay.voided_at is not None:
-                raise EmployeePayVoidNotAllowedError(
-                    reason="This pay record has already been voided."
-                )
-
-            latest_run = await run_repo.get_latest_finalized_run(org_id)
-
-            if latest_run:
-                run_period_last_day = date(
-                    latest_run.period.year,
-                    latest_run.period.month,
-                    monthrange(latest_run.period.year, latest_run.period.month)[1],
-                )
-
-                if pay.effective_from <= run_period_last_day:
-                    sentry_logger.warning(
-                        "Pay {pay_id} falls on or before the latest approved or paid "
-                        "run period and cannot be voided",
-                        pay_id=pay_id,
-                        effective_from=pay.effective_from,
-                        details={"org_id": org_id},
-                    )
-                    raise EmployeePayVoidNotAllowedError(
-                        reason=(
-                            "effective_from must be after the last day of the latest "
-                            "approved or paid payroll run's period to void this pay."
-                        )
-                    )
-
-            prev_pay = EmployeePayResponse.model_validate(pay)
-            pay.voided_by = user_id
-            pay.voided_reason = employee_pay_void.reason
-            pay.voided_at = datetime.now(UTC)
-
-            await pay_repo.commit()
-            await pay_repo.refresh(pay)
-
-            self._log_employee(
-                EmployeeLogInDb(
-                    reason=(
-                        f"Employee pay version {pay.version} voided for employee "
-                        f"{employee_id}: {employee_pay_void.reason}"
-                    ),
-                    previous_values=prev_pay.model_dump(mode="json"),
-                    current_values=EmployeePayResponse.model_validate(pay).model_dump(
-                        mode="json"
-                    ),
-                    organization_id=org_id,
-                    created_by=user_id,
-                    employee_id=employee_id,
-                )
-            )
-
-            sentry_logger.info(
-                "Pay {pay_id} for employee {employee_id} voided",
-                pay_id=pay_id,
-                employee_id=employee_id,
-                details={"org_id": org_id},
-            )
-            return EmployeePayResponse.model_validate(pay)
-        except NotFoundError, EmployeePayVoidNotAllowedError:
-            raise
-        except Exception as exc:
-            await pay_repo.rollback()
-
-            sentry_sdk.capture_exception(exc)
-            sentry_logger.error(
-                "Error occurred while voiding pay {pay_id} for employee {employee_id}",
-                pay_id=pay_id,
-                employee_id=employee_id,
-                details={"org_id": org_id},
-            )
-            raise ServerError() from exc
-
-    async def create_employment_period(
-        self,
-        curr_user: User | CachedUser,
-        employee_id: UUID,
-        employment_period: EmploymentPeriodSchema,
-        uow: UnitOfWorkRepository,
-    ) -> EmploymentPeriodResponse:
-        org_id = curr_user.organization_id
-        user_id = curr_user.id
-
-        await self._set_current_org(org_id)
-        period_repo: EmploymentPeriodRepository = uow.repo(EmploymentPeriodRepository)
-
-        try:
-            latest_period: (
-                EmploymentPeriod | None
-            ) = await period_repo.get_latest_employment_period(employee_id, org_id)
-
-            if latest_period and latest_period.end_date is None:
-                sentry_logger.warning(
-                    "Active employment period exists for employee {employee_id}",
-                    employee_id=employee_id,
-                    details={"org_id": org_id},
-                )
-                raise ActiveEmploymentPeriodError()
-
-            if (
-                latest_period
-                and latest_period.end_date is not None
-                and employment_period.start_date < latest_period.end_date
-            ):
-                sentry_logger.warning(
-                    "New employment period overlaps the latest period for employee "
-                    "{employee_id}",
-                    employee_id=employee_id,
-                    details={"org_id": org_id},
-                )
-                raise InvalidEmploymentPeriodError(
-                    reason=(
-                        "start_date must be on or after the latest employment "
-                        "period's end_date"
-                    )
-                )
-
-            period_db = EmploymentPeriod(
-                employee_id=employee_id,
-                organization_id=org_id,
-                **employment_period.model_dump(),
-            )
-            period_db = period_repo.add(model=period_db)
-
-            await period_repo.commit()
-            await period_repo.refresh(period_db)
-
-            self._log_employee(
-                EmployeeLogInDb(
-                    reason=f"Employment period created for employee {employee_id}",
-                    current_values=EmploymentPeriodResponse.model_validate(
-                        period_db
-                    ).model_dump(mode="json"),
-                    organization_id=org_id,
-                    created_by=user_id,
-                    employee_id=employee_id,
-                )
-            )
-
-            sentry_logger.info(
-                "Employment period for employee {employee_id} created",
-                employee_id=employee_id,
-                details={"org_id": org_id},
-            )
-            return EmploymentPeriodResponse.model_validate(period_db)
-        except ActiveEmploymentPeriodError, InvalidEmploymentPeriodError:
-            raise
-        except Exception as exc:
-            await period_repo.rollback()
-
-            sentry_sdk.capture_exception(exc)
-            sentry_logger.error(
-                "Error occurred while creating employment period for employee "
-                "{employee_id}",
-                employee_id=employee_id,
-                details={"org_id": org_id},
-            )
-            raise ServerError() from exc
-
-    async def update_employment_period(
-        self,
-        curr_user: User | CachedUser,
-        employee_id: UUID,
-        employment_period_update: EmploymentPeriodUpdate,
-        uow: UnitOfWorkRepository,
-    ) -> EmploymentPeriodResponse:
-        user_id = curr_user.id
-        org_id = curr_user.organization_id
-
-        await self._set_current_org(org_id)
-        period_repo: EmploymentPeriodRepository = uow.repo(EmploymentPeriodRepository)
-
-        try:
-            period: EmploymentPeriod | None = await period_repo.get_record(
-                employee_id=employee_id,
-                organization_id=org_id,
-                end_date=None,
-            )
-
-            if not period:
-                sentry_logger.warning(
-                    "Active employment period not found for employee {employee_id}",
-                    employee_id=employee_id,
-                    details={"org_id": org_id},
-                )
-                raise NotFoundError(entity="EmploymentPeriod")
-
-            if employment_period_update.end_date < period.start_date:
-                sentry_logger.warning(
-                    "Invalid employment period end_date for employee {employee_id}",
-                    employee_id=employee_id,
-                    details={"org_id": org_id},
-                )
-                raise InvalidEmploymentPeriodError()
-
-            prev_period = period
-            period.end_date = employment_period_update.end_date
-
-            await period_repo.commit()
-            await period_repo.refresh(period)
-
-            self._log_employee(
-                EmployeeLogInDb(
-                    reason=f"Employment period updated for employee {employee_id}",
-                    previous_values=EmploymentPeriodResponse.model_validate(
-                        prev_period
-                    ).model_dump(mode="json"),
-                    current_values=EmploymentPeriodResponse.model_validate(
-                        period
-                    ).model_dump(mode="json"),
-                    organization_id=org_id,
-                    created_by=user_id,
-                    employee_id=employee_id,
-                )
-            )
-
-            sentry_logger.info(
-                "Employment period for employee {employee_id} updated",
-                employee_id=employee_id,
-                details={"org_id": org_id},
-            )
-            return EmploymentPeriodResponse.model_validate(period)
-        except NotFoundError, InvalidEmploymentPeriodError:
-            raise
-        except Exception as exc:
-            await period_repo.rollback()
-
-            sentry_sdk.capture_exception(exc)
-            sentry_logger.error(
-                "Error occurred while updating employment period for employee "
-                "{employee_id}",
                 employee_id=employee_id,
                 details={"org_id": org_id},
             )
@@ -1037,5 +679,5 @@ class EmployeeService:
             )
             raise ServerError() from exc
 
-    def _get_organization_employees(self, run_period, **filters) -> Sequence[Employee]:
+    def get_organization_employees(self, run_period, **filters) -> Sequence[Employee]:
         return self._employee_repo.get_organization_employees(run_period, **filters)

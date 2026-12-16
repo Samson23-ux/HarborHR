@@ -12,6 +12,7 @@ EXISTS_CODE = {
     "user": ErrorCode.USER_EXISTS,
     "employee": ErrorCode.EMPLOYEE_EXISTS,
     "statutory rule": ErrorCode.STATUTORY_RULE_EXISTS,
+    "adjustment": ErrorCode.ADJUSTMENT_EXISTS,
 }
 
 
@@ -244,6 +245,14 @@ class PayrollRunNotCalculatedError(AppException):
     def __init__(self, computation_status):
         super().__init__(ErrorCode.RUN_NOT_CALCULATED)
         self.details = {"computation_status": str(computation_status)}
+
+
+class AdjustmentRunNotFinalError(AppException):
+    """An adjustment must target an approved or paid payroll run"""
+
+    def __init__(self, run_status):
+        super().__init__(ErrorCode.ADJUSTMENT_RUN_NOT_FINAL)
+        self.details = {"run_status": str(run_status)}
 
 
 class NegativeNetPayError(AppException):
