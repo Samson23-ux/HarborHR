@@ -20,9 +20,9 @@ dependencies = [
     "pyrate-limiter",
     "redis",
     "resend",
-    "sentry-sdk",
     "sqlalchemy",
     "pycountry>=26.2.16",
+    "sentry-sdk>=2.73.0",
 ]
 
 [dependency-groups]

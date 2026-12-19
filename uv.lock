@@ -680,7 +680,7 @@ requires-dist = [
     { name = "pyrate-limiter" },
     { name = "redis" },
     { name = "resend" },
-    { name = "sentry-sdk" },
+    { name = "sentry-sdk", specifier = ">=2.73.0" },
     { name = "sqlalchemy" },
 ]
 
