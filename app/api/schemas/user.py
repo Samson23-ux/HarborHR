@@ -50,6 +50,7 @@ class UserResponse(EmailUser, GoogleUser, BaseResponse):
 class CachedUser(BaseModel):
     id: UUID
     role: Role
+    role_id: UUID
     email: EmailStr | None
     google_id: str | None
     google_email: EmailStr | None

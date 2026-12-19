@@ -96,7 +96,8 @@ class UserService:
         cache_key: str = self._user_cache_key(filters.get("id"))
         cached: dict = await self._redis_repo.get_hset(cache_key)
 
-        if cached:
+        # entries written before role_id was cached are treated as a miss
+        if cached and "role_id" in cached:
             cached_user = _deserialize_cached_user(cached)
 
             if not cached_user.is_verified:
