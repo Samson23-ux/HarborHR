@@ -25,6 +25,7 @@ class EmployeeLogService:
         try:
             log: EmployeeLogInDb = EmployeeLogInDb.model_validate(data)
 
+            self._repo.set_org_id_sync(log.organization_id)
             self._repo.sync_add(entity=log)
             self._repo.sync_session.commit()
         except Exception as exc:
@@ -46,6 +47,7 @@ class AdjustmentLogService:
         try:
             log: AdjustmentLogInDb = AdjustmentLogInDb.model_validate(data)
 
+            self._repo.set_org_id_sync(log.organization_id)
             self._repo.sync_add(entity=log)
             self._repo.sync_session.commit()
         except Exception as exc:
@@ -98,6 +100,7 @@ class RunValueLogService:
             if not logs:
                 return
 
+            self._repo.set_org_id_sync(logs[0]["organization_id"])
             self._repo.insert_value_log(logs)
             self._repo.sync_session.commit()
         except Exception as exc:
@@ -123,6 +126,7 @@ class RunStateLogService:
         try:
             log: RunStateLogInDb = RunStateLogInDb.model_validate(data)
 
+            self._repo.set_org_id_sync(log.organization_id)
             self._repo.sync_add(entity=log)
             self._repo.sync_session.commit()
         except Exception as exc:
@@ -136,4 +140,5 @@ class RunStateLogService:
             raise ServerError() from exc
 
     def get_state_logs(self, last_event_id: UUID, **filters) -> Sequence[RunStateLog]:
+        self._repo.set_org_id_sync(filters.get("organization_id"))
         return self._repo.get_run_state_logs(last_event_id, **filters)
