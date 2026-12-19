@@ -311,6 +311,7 @@ async def log_out(
 @router.patch(
     "/auth/reactivate",
     status_code=200,
+    response_model=SuccessResponse,
     description="Reactivate account",
     dependencies=[write_limiter],
 )
@@ -324,6 +325,12 @@ async def reactivate_account(
 ):
     await auth_service.reactivate_account(
         otp_service, user_service, email_service, reactivate
+    )
+    return SuccessResponse(
+        message=(
+            "If a deactivated account exists for this email, a reactivation "
+            "code has been sent. Check your email for instructions"
+        )
     )
 
 

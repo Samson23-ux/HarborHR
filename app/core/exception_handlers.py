@@ -140,7 +140,7 @@ class ExceptionHandler:
                 detail={
                     "status": "error",
                     "message": (
-                        "{entity} already exists with the provided"
+                        "{entity} already exists with the provided "
                         "{entity_property} {entity_value}"
                     ),
                 },
@@ -432,7 +432,7 @@ class ExceptionHandler:
                     "status": "error",
                     "message": "Invalid credentials!",
                 },
-                status_code=400,
+                status_code=401,
             ),
         )
 
