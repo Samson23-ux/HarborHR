@@ -27,6 +27,7 @@ class OrganizationService:
         self, organization: OrganizationInDB, commit: bool = False
     ) -> Organization:
         try:
+            await self._organization_repo.set_org_id_async(organization.id)
             organization_db: Organization = self._organization_repo.add(
                 entity=organization
             )
