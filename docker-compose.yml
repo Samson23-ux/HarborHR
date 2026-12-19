@@ -69,7 +69,7 @@ services:
     container_name: harborhr_migration
     restart: no
     env_file: .env
-    command: alembic upgrade head
+    command: sh -c "alembic upgrade head && python -m scripts.seed_roles"
     depends_on:
       harborhr_postgres:
         condition: service_healthy
