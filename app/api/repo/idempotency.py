@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.api.models.idempotency import RequestIdempotencyKey
@@ -63,3 +64,8 @@ class RequestIdempotencyKeyRepository(
 
         res = await self.async_session.execute(stmt)
         return res.scalar()
+
+    def sync_delete_expired_keys(self) -> int:
+        # security definer function: the table is under rls and this runs across orgs
+        res = self.sync_session.execute(text("SELECT purge_expired_idempotency_keys()"))
+        return res.scalar() or 0

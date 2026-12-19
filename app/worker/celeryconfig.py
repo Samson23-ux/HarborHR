@@ -32,6 +32,9 @@ task_routes = {
     "app.worker.tasks.log.log_event": {"queue": "harbor.app"},
     "app.worker.tasks.email.send_email": {"queue": "harbor.app"},
     "app.worker.tasks.invite.expire_invites": {"queue": "harbor.app"},
+    "app.worker.tasks.idempotency.delete_expired_idempotency_keys": {
+        "queue": "harbor.app"
+    },
     "app.worker.tasks.run.calculate_run": {"queue": "harbor.run"},
     "app.worker.tasks.run.recover_run": {"queue": "harbor.run"},
 }
@@ -46,5 +49,10 @@ beat_schedule = {
         "task": "app.worker.tasks.run.recover_run",
         "schedule": crontab(hour=0, minute=0),
         "options": {"priority": 4},
+    },
+    "delete-expired-idempotency-keys": {
+        "task": "app.worker.tasks.idempotency.delete_expired_idempotency_keys",
+        "schedule": crontab(minute=30, hour="*/6"),
+        "options": {"priority": 1},
     },
 }
