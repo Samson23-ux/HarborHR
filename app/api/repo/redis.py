@@ -20,18 +20,22 @@ return 1
 CONSUME_OTP_SCRIPT = """
 local code = redis.call('HGET', KEYS[1], ARGV[1])
 if not code then
-    return 0
+    return {0, false}
 end
 if code == ARGV[2] then
+    local payload = false
+    if ARGV[5] ~= '' then
+        payload = redis.call('HGET', KEYS[1], ARGV[5])
+    end
     redis.call('DEL', KEYS[1])
-    return 1
+    return {1, payload}
 end
 local attempts = redis.call('HINCRBY', KEYS[1], ARGV[3], 1)
 if attempts >= tonumber(ARGV[4]) then
     redis.call('DEL', KEYS[1])
-    return -1
+    return {-1, false}
 end
-return -2
+return {-2, false}
 """
 
 
@@ -99,11 +103,18 @@ class RedisRepository:
         total_attempts: int,
         otp_name: str = "code",
         attempts_name: str = "attempts",
-    ) -> int:
+        payload_name: str = "",
+    ) -> tuple[int, str | None]:
+        """Returns (state, payload); payload is read and deleted with the code."""
         script = self._async_redis.register_script(CONSUME_OTP_SCRIPT)
-        return await script(
-            keys=[key], args=[otp_name, otp, attempts_name, total_attempts]
+        state, payload = await script(
+            keys=[key],
+            args=[otp_name, otp, attempts_name, total_attempts, payload_name],
         )
+
+        if isinstance(payload, bytes):
+            payload = payload.decode()
+        return state, payload
 
     async def get_hset(self, key: str) -> Awaitable[dict[bytes | str, bytes | str]]:
         return await self._async_redis.hgetall(key)

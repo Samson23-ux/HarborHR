@@ -28,13 +28,15 @@ class OtpService:
     def _otp_expire() -> int:
         return SETTINGS.OTP_EXPIRE_TIME * 60
 
-    async def create_otp(self, user_id: UUID, otp_purpose: str) -> str:
+    async def create_otp(
+        self, user_id: UUID, otp_purpose: str, payload: dict | None = None
+    ) -> str:
         otp: str = str(secrets.randbelow(900000) + 100000)
 
         try:
             await self._redis_repo.create_hset(
                 self._otp_key(user_id, otp_purpose),
-                {"code": self._hash_otp(otp), "attempts": 0},
+                {"code": self._hash_otp(otp), "attempts": 0, **(payload or {})},
                 self._otp_expire(),
             )
         except Exception as exc:
@@ -48,12 +50,16 @@ class OtpService:
 
         return otp
 
-    async def verify_otp(self, user_id: UUID, otp_purpose: str, otp: str):
+    async def verify_otp(
+        self, user_id: UUID, otp_purpose: str, otp: str, payload_name: str = ""
+    ) -> str | None:
+        """Returns the payload field stored with the otp, if payload_name is given"""
         try:
-            otp_state = await self._redis_repo.consume_otp_code(
+            otp_state, payload = await self._redis_repo.consume_otp_code(
                 self._otp_key(user_id, otp_purpose),
                 self._hash_otp(otp),
                 SETTINGS.OTP_MAX_ATTEMPTS,
+                payload_name=payload_name,
             )
         except Exception as exc:
             sentry_sdk.capture_exception(exc)
@@ -64,7 +70,7 @@ class OtpService:
             raise ServerError() from exc
 
         if otp_state == 1:
-            return
+            return payload
 
         sentry_logger.warning(
             "Invalid otp received for user {user_id}",

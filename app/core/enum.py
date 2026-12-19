@@ -29,6 +29,7 @@ class InviteStatus(StrEnum):
 class OtpPurpose(StrEnum):
     EMAIL_VERIFICATION = "email_verification"
     ACCOUNT_REACTIVATION = "account_reactivation"
+    ACCOUNT_LINK = "account_link"
 
 
 class PayrollRunStatus(StrEnum):

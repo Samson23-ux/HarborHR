@@ -57,10 +57,12 @@ def _secure_cookie() -> bool:
 @router.post(
     "/auth/signup",
     status_code=201,
-    response_model=SuccessResponse[SignUpResponse | UserResponse],
+    response_model=SuccessResponse[SignUpResponse],
     description=(
-        "Sign up with email and password."
-        "A verification code is sent to the user's email on completion"
+        "Sign up with email and password. "
+        "A verification code is sent to the user's email on completion. "
+        "For an existing Google account, the code links the password once "
+        "verified with otp_purpose account_link"
     ),
     dependencies=[write_limiter],
 )
@@ -72,27 +74,16 @@ async def sign_up_with_email(
     auth_service: AuthServiceDep,
     uow: UnitOfWorkRepo,
 ):
-    signup_response: UserResponse | None = await auth_service.sign_up_with_email(
-        signup, otp_service, security, uow
+    await auth_service.sign_up_with_email(signup, otp_service, security, uow)
+
+    return SuccessResponse(
+        message=(
+            "Sign up completed successfully. "
+            "Check your email for verification code and instructions. "
+            "If an unverified account already exists for this email, a new "
+            "code has been sent and the details provided were not applied"
+        )
     )
-
-    if signup_response:
-        response = SuccessResponse(
-            message=(
-                "Sign up completed successfully. Your account has been linked to "
-                "your Google account. You can now sign in with your email and password"
-            ),
-            data=signup_response,
-        )
-    else:
-        response = SuccessResponse(
-            message=(
-                "Sign up completed successfully. "
-                "Check your email for verification code and instructions"
-            )
-        )
-
-    return response
 
 
 @router.post(

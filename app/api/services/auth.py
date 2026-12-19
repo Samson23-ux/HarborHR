@@ -198,11 +198,12 @@ class AuthService:
         recipient_email: str,
         user_id: UUID,
         otp_purpose: str,
+        otp_payload: dict | None = None,
     ):
         payload: dict = {
             "email_subject": email_subject,
             "email_message": verification_message(
-                await otp_service.create_otp(user_id, otp_purpose)
+                await otp_service.create_otp(user_id, otp_purpose, otp_payload)
             ),
             "recipient_email": recipient_email,
         }
@@ -215,7 +216,7 @@ class AuthService:
         otp_service: OtpService,
         security: Security,
         uow: UnitOfWorkRepository,
-    ) -> UserResponse | None:
+    ) -> None:
         await self._uow_user_otp_email(uow)
 
         try:
@@ -256,13 +257,27 @@ class AuthService:
 
             """Link an existing verified google signup account"""
 
-            if existing_user:
-                existing_user.email = signup.email
-                existing_user.hashed_password = hashed_password
+            # nothing is written until the google inbox confirms the link; the
+            # pending hash lives with the otp and is consumed on verification
+            if existing_user and existing_user.is_verified:
+                await self._send_email(
+                    otp_service,
+                    OtpPurpose.ACCOUNT_LINK,
+                    existing_user.google_email,
+                    existing_user.id,
+                    OtpPurpose.ACCOUNT_LINK,
+                    {"pending_password": hashed_password},
+                )
+                sentry_logger.info(
+                    "Account link requested for user {user_id}",
+                    user_id=existing_user.id,
+                )
+                return
 
-                existing_user.updated_at = datetime.now(UTC)
-                await self._user_service.update_user(existing_user)
+            # an unverified account is left untouched; a repeat sign-up only
+            # resends the code, so it cannot reset the pending password
 
+            # a new user
             if not existing_user:
                 org = await self._organization_service.create_organization(
                     OrganizationInDB(
@@ -294,10 +309,6 @@ class AuthService:
                 "Email and password sign-up completed for user {user_id}",
                 user_id=user_id,
             )
-
-            if existing_user and existing_user.google_email:
-                existing_user = await self._user_service.get_existing_user(signup.email)
-                return UserResponse.model_validate(existing_user)
 
             await self._send_email(
                 otp_service,
@@ -412,21 +423,39 @@ class AuthService:
         user_service: UserService,
         email_verify: EmailVerify,
     ):
-        existing_user: User | None = await user_service.get_user_or_none(
-            email=email_verify.email, with_role=True
+        is_link = email_verify.otp_purpose == OtpPurpose.ACCOUNT_LINK
+
+        # a google-only account has no email yet, so it is found by google_email
+        existing_user: User | None = (
+            await user_service.get_existing_user(email_verify.email, with_role=True)
+            if is_link
+            else await user_service.get_user_or_none(
+                email=email_verify.email, with_role=True
+            )
         )
 
-        if not existing_user:
+        if not existing_user or (is_link and existing_user.email):
             sentry_logger.warning(
                 "User not found with email in an attempt to verify account"
             )
             raise InvalidOtpError()
 
-        await otp_service.verify_otp(
-            existing_user.id, email_verify.otp_purpose, email_verify.otp_code
+        pending_password: str | None = await otp_service.verify_otp(
+            existing_user.id,
+            email_verify.otp_purpose,
+            email_verify.otp_code,
+            payload_name="pending_password" if is_link else "",
         )
 
+        if is_link and not pending_password:
+            raise InvalidOtpError()
+
         try:
+            if is_link:
+                existing_user.email = email_verify.email
+                existing_user.hashed_password = pending_password
+                err_msg = "Error occurred while trying to link user {user_id} account"
+
             if email_verify.otp_purpose == OtpPurpose.EMAIL_VERIFICATION:
                 existing_user.is_verified = True
                 err_msg = "Error occurred while trying to verify user {user_id} account"
