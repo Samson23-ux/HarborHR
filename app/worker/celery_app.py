@@ -13,7 +13,12 @@ sentry_sdk.init(
     profile_lifecycle="trace",
 )
 
-tasks = ["app.worker.tasks.email", "app.worker.tasks.invite"]
+tasks = [
+    "app.worker.tasks.email",
+    "app.worker.tasks.invite",
+    "app.worker.tasks.log",
+    "app.worker.tasks.run",
+]
 
 celery_app = Celery(
     main="celery_app",
