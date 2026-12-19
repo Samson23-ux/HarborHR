@@ -1,0 +1,210 @@
+services:
+  harborhr_postgres:
+    image: postgres:18-alpine
+    container_name: harborhr_postgres
+    restart: always
+    env_file: .env
+    environment:
+      - POSTGRES_DB=${ADMIN_POSTGRES_DB}
+      - POSTGRES_PASSWORD=${ADMIN_POSTGRES_PASSWORD}
+      - POSTGRES_USER=${ADMIN_POSTGRES_USER}
+    volumes:
+      - harborhr_postgres:/var/lib/postgresql
+      - ./scripts/db.sh:/docker-entrypoint-initdb.d/db.sh:ro
+    ports:
+      - 5432:5432
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -d $ADMIN_POSTGRES_DB -U $ADMIN_POSTGRES_USER -p 5432",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+      start_interval: 5s
+
+  harborhr_rabbitmq:
+    image: rabbitmq:4.0-management-alpine
+    container_name: harborhr_rabbitmq
+    restart: always
+    environment:
+      - RABBITMQ_DEFAULT_PASS=guest
+      - RABBITMQ_DEFAULT_USER=guest
+      - RABBITMQ_DEFAULT_VHOST=vhost
+    volumes:
+      - harborhr_rabbitmq:/var/lib/rabbitmq
+    ports:
+      - 5672:5672
+      - 15672:15672
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running"]
+      retries: 5
+      timeout: 10s
+      interval: 30s
+      start_period: 20s
+      start_interval: 5s
+
+  harborhr_redis:
+    image: redis:8-alpine
+    container_name: harborhr_redis
+    restart: always
+    volumes:
+      - harborhr_redis:/data
+    ports:
+      - 6379:6379
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping"]
+      retries: 5
+      timeout: 10s
+      interval: 30s
+      start_period: 20s
+      start_interval: 5s
+
+  harborhr_migration:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: harborhr_migration
+    restart: no
+    env_file: .env
+    command: alembic upgrade head
+    depends_on:
+      harborhr_postgres:
+        condition: service_healthy
+
+  harborhr_declare_queues:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: harborhr_declare_queues
+    restart: no
+    env_file: .env
+    command: python -m app.worker.declare_queues
+    depends_on:
+      harborhr_rabbitmq:
+        condition: service_healthy
+
+  harborhr_worker_1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    volumes:
+      - .:/HarborHR
+      - /HarborHR/.venv
+    command:
+      [
+        "celery",
+        "--app=app.worker.celery_app",
+        "worker",
+        "--queues=harbor.run",
+        "--pool=prefork",
+        "--concurrency=4",
+        "--max-tasks-per-child=100",
+        "--loglevel=info",
+      ]
+    depends_on:
+      harborhr_postgres:
+        condition: service_healthy
+      harborhr_rabbitmq:
+        condition: service_healthy
+      harborhr_redis:
+        condition: service_healthy
+      harborhr_migration:
+        condition: service_completed_successfully
+
+  harborhr_worker_2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    volumes:
+      - .:/HarborHR
+      - /HarborHR/.venv
+    command:
+      [
+        "celery",
+        "--app=app.worker.celery_app",
+        "worker",
+        "--queues=harbor.app",
+        "--pool=gevent",
+        "--concurrency=100",
+        "--max-tasks-per-child=100",
+        "--loglevel=info",
+      ]
+    depends_on:
+      harborhr_postgres:
+        condition: service_healthy
+      harborhr_rabbitmq:
+        condition: service_healthy
+      harborhr_redis:
+        condition: service_healthy
+      harborhr_migration:
+        condition: service_completed_successfully
+
+  harborhr_beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    volumes:
+      - .:/HarborHR
+      - /HarborHR/.venv
+      - beat_data:/HarborHR/beat_data
+    command:
+      [
+        "celery",
+        "--app=app.worker.celery_app",
+        "beat",
+        "--schedule=/HarborHR/beat_data/celerybeat-schedule",
+        "--loglevel=info",
+      ]
+    depends_on:
+      harborhr_postgres:
+        condition: service_healthy
+      harborhr_rabbitmq:
+        condition: service_healthy
+      harborhr_redis:
+        condition: service_healthy
+      harborhr_migration:
+        condition: service_completed_successfully
+
+  harborhr_api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    volumes:
+      - .:/HarborHR
+      - /HarborHR/.venv
+      - pytest_cache:/HarborHR/.pytest_cache
+    ports:
+      - 8000:8000
+    command:
+      [
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--reload",
+      ]
+    depends_on:
+      harborhr_postgres:
+        condition: service_healthy
+      harborhr_rabbitmq:
+        condition: service_healthy
+      harborhr_redis:
+        condition: service_healthy
+      harborhr_migration:
+        condition: service_completed_successfully
+
+volumes:
+  beat_data:
+  pytest_cache:
+  harborhr_redis:
+  harborhr_postgres:
+  harborhr_rabbitmq:
