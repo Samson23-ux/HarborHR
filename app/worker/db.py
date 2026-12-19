@@ -21,7 +21,7 @@ redis_pool = ConnectionPool.from_url(
 
 
 def get_db_session() -> Session:
-    return sync_session
+    return sync_session()
 
 
 def get_redis_client() -> Redis:
