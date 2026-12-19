@@ -169,6 +169,7 @@ async def google_callback(
         max_age=_refresh_expire(),
         secure=_secure_cookie(),
         samesite="lax",
+        httponly=True,
     )
 
     return SuccessResponse(data=Token(access_token=access_token))
@@ -237,6 +238,7 @@ async def login(
         max_age=_refresh_expire(),
         secure=_secure_cookie(),
         samesite="lax",
+        httponly=True,
     )
     return SuccessResponse(
         message="Login completed successfully", data=Token(access_token=access_token)
@@ -268,6 +270,7 @@ async def create_new_token(
         max_age=_refresh_expire(),
         secure=_secure_cookie(),
         samesite="lax",
+        httponly=True,
     )
     return SuccessResponse(
         message="Token created successfully", data=Token(access_token=access_token)
