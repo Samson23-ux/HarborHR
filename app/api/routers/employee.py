@@ -97,7 +97,7 @@ async def search_employees(
 async def get_employee(
     request: Request,
     id: UUID,
-    details: bool,
+    details: bool = False,
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
