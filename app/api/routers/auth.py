@@ -1,5 +1,6 @@
 from typing import Annotated
 
+import httpx2
 import sentry_sdk
 import sentry_sdk.logger as sentry_logger
 from authlib.integrations.base_client.errors import MismatchingStateError, OAuthError
@@ -28,6 +29,7 @@ from app.core.exceptions import (
     ErrorCode,
     GoogleSignInError,
     OauthSignInError,
+    ServiceUnavailable,
 )
 from app.deps import (
     AuthServiceDep,
@@ -105,7 +107,14 @@ async def sign_in_with_google(
     )
 
     redirect_uri = SETTINGS.GOOGLE_CALLBACK_URL or request.url_for("google_callback")
-    return await security.oauth.google.authorize_redirect(request, redirect_uri)
+
+    try:
+        return await security.oauth.google.authorize_redirect(request, redirect_uri)
+    except httpx2.HTTPError as exc:
+        """google metadata could not be fetched (dns, network, timeout, 5xx)"""
+        sentry_sdk.capture_exception(exc)
+        sentry_logger.error("Google oauth provider unreachable")
+        raise ServiceUnavailable() from exc
 
 
 @router.get(
@@ -153,6 +162,11 @@ async def google_callback(
             code=ErrorCode.OAUTH_FAILED,
             details={"reason": "Oauth failed for google sign-in"},
         )
+    except httpx2.HTTPError as exc:
+        """token exchange with google failed at the network level"""
+        sentry_sdk.capture_exception(exc)
+        sentry_logger.error("Google oauth provider unreachable")
+        raise ServiceUnavailable() from exc
 
     access_token, refresh_token = await auth_service.google_callback(
         request.session["google_signup"], payload, security, uow

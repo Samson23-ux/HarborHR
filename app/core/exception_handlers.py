@@ -81,7 +81,7 @@ class ExceptionHandler:
                 status_code=503,
                 detail={
                     "status": "error",
-                    "message": "Service unavailable! Try again after five minutes",
+                    "message": "Service unavailable! Try again after a few minutes",
                 },
             ),
         )
