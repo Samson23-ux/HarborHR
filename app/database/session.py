@@ -5,18 +5,31 @@ from redis.asyncio.connection import ConnectionPool
 from redis.backoff import ExponentialBackoff
 from redis.exceptions import ConnectionError, TimeoutError
 from redis.retry import Retry
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
 
 SETTINGS = get_settings()
+
+TENANT_KEY = "org_id"
+
+
+@event.listens_for(Session, "after_begin")
+def _apply_tenant(session: Session, transaction, connection):
+    """set_config(..., true) ends with each transaction; reapply the session's
+    org so a refresh or query after commit stays inside the tenant under rls"""
+    if TENANT_KEY in session.info:
+        connection.execute(
+            text("SELECT set_config('app.current_org', :org, true)"),
+            {"org": session.info[TENANT_KEY]},
+        )
 
 async_engine: AsyncEngine = create_async_engine(
     url=SETTINGS.ASYNC_APP_DB_URL,

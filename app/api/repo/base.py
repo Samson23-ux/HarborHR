@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.api.models.base import Base
 from app.api.schemas.pagination import ListQuery
+from app.database.session import TENANT_KEY
 
 Entity = TypeVar("Entity", bound=BaseModel)
 SqlAlchemyModel = TypeVar("SqlAlchemyModel", bound=Base)
@@ -68,16 +69,22 @@ class BaseRepository[Entity: BaseModel, SqlAlchemyModel: Base](ABC):
 
         return f"%{escaped}%"
 
+    # the org is kept on the session so the after_begin listener can reapply it
+    # to every later transaction; this execute covers the one already open
     async def set_org_id_async(self, org_id: UUID | None):
+        org = str(org_id) if org_id else ""
+        self._async_session.info[TENANT_KEY] = org
         await self._async_session.execute(
             text("SELECT set_config('app.current_org', :org, true)"),
-            {"org": str(org_id) if org_id else ""},
+            {"org": org},
         )
 
     def set_org_id_sync(self, org_id: UUID | None):
+        org = str(org_id) if org_id else ""
+        self._sync_session.info[TENANT_KEY] = org
         self._sync_session.execute(
             text("SELECT set_config('app.current_org', :org, true)"),
-            {"org": str(org_id) if org_id else ""},
+            {"org": org},
         )
 
     def add(
