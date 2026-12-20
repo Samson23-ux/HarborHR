@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     # google oauth
     GOOGLE_CLIENT_ID: str
     GOOGLE_CLIENT_SECRET: str
+    GOOGLE_SIGN_IN_SECRET: str
+    GOOGLE_SIGN_IN_EXPIRE: int
     GOOGLE_CALLBACK_URL: str | None = None
     GOOGLE_OAUTH_URL: str = (
         "https://accounts.google.com/.well-known/openid-configuration"

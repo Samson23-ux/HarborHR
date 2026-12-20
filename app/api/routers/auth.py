@@ -1,9 +1,10 @@
+from typing import Annotated
+
 import sentry_sdk
 import sentry_sdk.logger as sentry_logger
 from authlib.integrations.base_client.errors import MismatchingStateError, OAuthError
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic_core import ValidationError
 
 from app.api.schemas.auth import (
     EmailLogin,
@@ -86,7 +87,7 @@ async def sign_up_with_email(
     )
 
 
-@router.post(
+@router.get(
     "/auth/google",
     status_code=302,
     response_class=RedirectResponse,
@@ -94,12 +95,14 @@ async def sign_up_with_email(
     dependencies=[write_limiter],
 )
 async def sign_in_with_google(
-    request: Request, signup: GoogleSignUp, security: SecurityDep
+    request: Request,
+    signup: Annotated[GoogleSignUp, Query(...)],
+    security: SecurityDep,
+    auth_service: AuthServiceDep,
 ):
-    request.session["google_signup"] = {
-        "organization_name": signup.organization_name,
-        "organization_country": signup.organization_country,
-    }
+    request.session["google_signup"] = await auth_service.google_sign_in(
+        signup, security
+    )
 
     redirect_uri = SETTINGS.GOOGLE_CALLBACK_URL or request.url_for("google_callback")
     return await security.oauth.google.authorize_redirect(request, redirect_uri)
@@ -135,14 +138,6 @@ async def google_callback(
         raise GoogleSignInError(code=code, details={"reason": failure})
 
     try:
-        signup = GoogleSignUp(**request.session["google_signup"])
-    except ValidationError:
-        raise GoogleSignInError(
-            code=ErrorCode.OAUTH_ACCESS_DENIED,
-            details={"reason": "Invalid payload received"},
-        )
-
-    try:
         payload = await security.oauth.google.authorize_access_token(request)
     except MismatchingStateError as exc:
         sentry_sdk.capture_exception(exc)
@@ -159,8 +154,8 @@ async def google_callback(
             details={"reason": "Oauth failed for google sign-in"},
         )
 
-    access_token, refresh_token = await auth_service.sign_up_with_google(
-        payload, signup, security, uow
+    access_token, refresh_token = await auth_service.google_callback(
+        request.session["google_signup"], payload, security, uow
     )
 
     response.set_cookie(

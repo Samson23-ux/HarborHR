@@ -1,3 +1,4 @@
+import secrets
 from datetime import UTC, datetime
 from uuid import UUID, uuid4, uuid7
 
@@ -37,6 +38,7 @@ from app.core.exceptions import (
     CredentialError,
     EntityExistsError,
     ErrorCode,
+    GoogleSignInError,
     InvalidOtpError,
     ServerError,
     TokenExpiredError,
@@ -50,6 +52,10 @@ SETTINGS = get_settings()
 
 def _session_key(user_id: UUID) -> str:
     return f"sessions:{user_id!s}"
+
+
+def _google_sign_in_key(code: str) -> str:
+    return f"google:{code}"
 
 
 def _refresh_expire() -> int:
@@ -326,10 +332,31 @@ class AuthService:
             )
             raise ServerError() from exc
 
-    async def sign_up_with_google(
+    async def google_sign_in(self, signup: GoogleSignUp, security: Security) -> str:
+        try:
+            code = security.hash_value_256(
+                secrets.token_urlsafe(32), SETTINGS.GOOGLE_SIGN_IN_SECRET
+            )
+
+            await self._redis_repo.create_hset(
+                _google_sign_in_key(code),
+                signup.model_dump(),
+                SETTINGS.GOOGLE_SIGN_IN_EXPIRE * 60 * 60,
+            )
+            return code
+        except Exception as exc:
+            await self._uow.rollback()
+
+            sentry_sdk.capture_exception(exc)
+            sentry_logger.error(
+                "Error occurred signing in with google account",
+            )
+            raise ServerError() from exc
+
+    async def google_callback(
         self,
+        code: str,
         payload: dict,
-        signup: GoogleSignUp,
         security: Security,
         uow: UnitOfWorkRepository,
     ) -> tuple[str, str]:
@@ -369,11 +396,20 @@ class AuthService:
                     await self._user_service.update_user(existing_user)
 
             if not existing_user:
+                saved_user = await self._redis_repo.get_hset(_google_sign_in_key(code))
+
+                if not saved_user:
+                    raise GoogleSignInError(
+                        code=ErrorCode.OAUTH_ACCESS_DENIED,
+                        details={"reason": "Saved data not found"},
+                    )
+
+                saved_user = GoogleSignUp(**saved_user)
                 org = await self._organization_service.create_organization(
                     OrganizationInDB(
                         id=uuid7(),
-                        name=signup.organization_name,
-                        country=signup.organization_country,
+                        name=saved_user.organization_name,
+                        country=saved_user.organization_country,
                     )
                 )
 
@@ -410,11 +446,13 @@ class AuthService:
             )
 
             return access_token, refresh_token
+        except GoogleSignInError:
+            raise
         except Exception as exc:
             await self._uow.rollback()
 
             sentry_sdk.capture_exception(exc)
-            sentry_logger.error("Error occurred while signing in with google account")
+            sentry_logger.error("Error occurred while creating google user")
             raise ServerError() from exc
 
     async def verify_account(
@@ -498,7 +536,9 @@ class AuthService:
         if otp_resend.otp_purpose == OtpPurpose.ACCOUNT_REACTIVATION:
             filters["is_active"] = False
 
-        existing_user: User | None = await self._user_service.get_user_or_none(**filters)
+        existing_user: User | None = await self._user_service.get_user_or_none(
+            **filters
+        )
 
         if not existing_user:
             sentry_logger.warning("User not found for resend otp")
