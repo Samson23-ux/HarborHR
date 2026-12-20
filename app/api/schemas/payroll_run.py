@@ -39,8 +39,8 @@ class PayrollRunBase(BaseModel):
 class RunOneOffValueBase(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, from_attributes=True)
 
-    bonus: Decimal | None = Field(None, max_digits=14, decimal_places=2)
-    reimbursement: Decimal | None = Field(None, max_digits=14, decimal_places=2)
+    bonus: Decimal | None = Field(None, gt=0, max_digits=14, decimal_places=2)
+    reimbursement: Decimal | None = Field(None, gt=0, max_digits=14, decimal_places=2)
 
 
 class RunParticipantBase(BaseModel):

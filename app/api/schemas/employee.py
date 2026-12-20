@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import AliasPath, BaseModel, ConfigDict, EmailStr, Field, model_validator
@@ -17,6 +17,16 @@ SORT_FIELDS = Literal[
     "-created_at",
     "updated_at",
     "-updated_at",
+]
+EMPLOYEE_ROLE = Literal[Role.ADMIN, Role.PAYROLL_OFFICER, Role.EMPLOYEE]
+
+BASE_PAY = Annotated[Decimal, Field(..., gt=0, max_digits=14, decimal_places=2)]
+ADDITIONAL_PAY = Annotated[
+    Decimal | None, Field(default=None, gt=0, max_digits=14, decimal_places=2)
+]
+CREATE_EMPLOYEE_NAME = Annotated[str, Field(..., min_length=1, max_length=128)]
+UPDATE_EMPLOYEE_NAME = Annotated[
+    str | None, Field(default=None, min_length=1, max_length=128)
 ]
 
 
@@ -52,11 +62,11 @@ class EmploymentPeriodUpdate(Base):
 
 
 class EmployeePay(Base):
-    basic: Decimal = Field(..., max_digits=14, decimal_places=2)
-    housing: Decimal = Field(..., max_digits=14, decimal_places=2)
-    transport: Decimal = Field(..., max_digits=14, decimal_places=2)
-    other_allowance: Decimal | None = Field(default=None, max_digits=14, decimal_places=2)
-    other_deduction: Decimal | None = Field(default=None, max_digits=14, decimal_places=2)
+    basic: BASE_PAY
+    housing: BASE_PAY
+    transport: BASE_PAY
+    other_allowance: ADDITIONAL_PAY
+    other_deduction: ADDITIONAL_PAY
     effective_from: date
 
 
@@ -71,22 +81,22 @@ class EmployeePayVoid(Base):
 
 
 class EmployeeBase(Base):
-    first_name: str = Field(..., max_length=128)
-    last_name: str = Field(..., max_length=128)
+    first_name: CREATE_EMPLOYEE_NAME
+    last_name: CREATE_EMPLOYEE_NAME
     organization_id: UUID
     email: EmailStr | None = None
 
 
 class EmployeeCreate(EmployeeBase):
     user_id: UUID | None = None
-    role: Role
+    role: EMPLOYEE_ROLE
     employment_period: EmploymentPeriod
     employee_pay: EmployeePay
 
 
 class EmployeeUpdate(Base):
-    first_name: str | None = None
-    last_name: str | None = None
+    first_name: UPDATE_EMPLOYEE_NAME
+    last_name: UPDATE_EMPLOYEE_NAME
 
 
 class EmployeeInDb(EmployeeBase):
