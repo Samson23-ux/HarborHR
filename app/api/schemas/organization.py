@@ -17,7 +17,7 @@ class OrganizationInDB(OrganizationBase):
 
 
 class OrganizationUpdate(OrganizationBase):
-    name: str | None = Field(default=None, max_length=128)
+    name: str | None = Field(default=None, min_length=1, max_length=128)
     country: CountryAlpha3 | None = None
 
 
