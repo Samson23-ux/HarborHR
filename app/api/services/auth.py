@@ -368,6 +368,16 @@ class AuthService:
             google_id: str = user_info.get("sub")
             user_email: str = user_info.get("email")
 
+            if user_info.get("email_verified") is not True:
+                sentry_logger.warning(
+                    "Google sign-in rejected for unverified email {google_id}",
+                    google_id=google_id,
+                )
+                raise GoogleSignInError(
+                    code=ErrorCode.OAUTH_FAILED,
+                    details={"reason": "Google account email is not verified"},
+                )
+
             existing_user: User | None = await self._user_service.get_existing_user(
                 user_email, with_role=True
             )
