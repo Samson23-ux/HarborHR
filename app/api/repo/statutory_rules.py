@@ -97,9 +97,10 @@ class StatutoryRuleRepository(BaseRepository[StatutoryRuleBase, StatutoryRule]):
 
     async def get_active_statutory_rule(self, period_first_day: datetime) -> UUID | None:
         stmt = (
-            select(self.model.id, func.max(self.model.version))
+            select(self.model.id)
             .where(self.model.effective_from <= period_first_day)
-            .group_by(self.model.id)
+            .order_by(self.model.effective_from.desc(), self.model.version.desc())
+            .limit(1)
         )
 
         res = await self.async_session.execute(stmt)
