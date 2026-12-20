@@ -22,6 +22,7 @@ from app.core.exceptions import (
     ServerError,
 )
 from app.worker.tasks.log import log_event
+lazy from app.api.services.employee import EmployeeService
 
 
 class EmploymentPeriodService:
@@ -44,6 +45,7 @@ class EmploymentPeriodService:
         self,
         curr_user: User | CachedUser,
         employee_id: UUID,
+        employee_service: EmployeeService,
         employment_period: EmploymentPeriodSchema,
         uow: UnitOfWorkRepository,
     ) -> EmploymentPeriodResponse:
@@ -54,6 +56,8 @@ class EmploymentPeriodService:
         await self._employment_period_repo.set_org_id_async(org_id)
 
         try:
+            await employee_service.get_org_employee(employee_id, org_id)
+
             latest_period: (
                 EmploymentPeriodModel | None
             ) = await self._employment_period_repo.get_latest_employment_period(
@@ -114,7 +118,7 @@ class EmploymentPeriodService:
                 details={"org_id": org_id},
             )
             return EmploymentPeriodResponse.model_validate(period_db)
-        except ActiveEmploymentPeriodError, InvalidEmploymentPeriodError:
+        except ActiveEmploymentPeriodError, InvalidEmploymentPeriodError, NotFoundError:
             raise
         except Exception as exc:
             await self._employment_period_repo.rollback()
@@ -132,6 +136,7 @@ class EmploymentPeriodService:
         self,
         curr_user: User | CachedUser,
         employee_id: UUID,
+        employee_service: EmployeeService,
         employment_period_update: EmploymentPeriodUpdate,
         uow: UnitOfWorkRepository,
     ) -> EmploymentPeriodResponse:
@@ -142,6 +147,8 @@ class EmploymentPeriodService:
         await self._employment_period_repo.set_org_id_async(org_id)
 
         try:
+            await employee_service.get_org_employee(employee_id, org_id)
+
             period: (
                 EmploymentPeriodModel | None
             ) = await self._employment_period_repo.get_record(

@@ -213,6 +213,36 @@ class EmployeeService:
 
         return employees_response
 
+    async def get_org_employee(
+        self,
+        employee_id: UUID,
+        org_id: UUID,
+        require_active: bool = False,
+    ) -> Employee:
+        """the employee must exist in the caller's org; child rows carry the caller's
+        org, so an id from another org would otherwise link across tenants"""
+        employee: Employee | None = await self._employee_repo.get_employee(
+            id=employee_id, organization_id=org_id
+        )
+
+        if not employee:
+            sentry_logger.warning(
+                "Employee not found with id {employee_id}",
+                employee_id=employee_id,
+                details={"org_id": org_id},
+            )
+            raise NotFoundError(entity="Employee")
+
+        if require_active and not employee.is_active:
+            sentry_logger.warning(
+                "Employee {employee_id} is inactive",
+                employee_id=employee_id,
+                details={"org_id": org_id},
+            )
+            raise EmployeeStatusError(reason="Employee is inactive")
+
+        return employee
+
     async def create_employee(
         self,
         curr_user: User | CachedUser,

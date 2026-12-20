@@ -23,11 +23,13 @@ from app.core.enum import AppLog
 from app.core.exceptions import (
     EmployeePayExistsError,
     EmployeePayVoidNotAllowedError,
+    EmployeeStatusError,
     InvalidEmployeePayEffectiveFromError,
     NotFoundError,
     ServerError,
 )
 from app.worker.tasks.log import log_event
+lazy from app.api.services.employee import EmployeeService
 
 if TYPE_CHECKING:
     from app.api.services.payroll_run import PayrollRunService
@@ -53,6 +55,7 @@ class EmployeePayService:
         self,
         curr_user: User | CachedUser,
         employee_id: UUID,
+        employee_service: EmployeeService,
         employee_pay: EmployeePaySchema,
         payroll_run_service: PayrollRunService,
     ) -> EmployeePayResponse:
@@ -62,6 +65,10 @@ class EmployeePayService:
         await self._employee_pay_repo.set_org_id_async(org_id)
 
         try:
+            await employee_service.get_org_employee(
+                employee_id, org_id, require_active=True
+            )
+
             latest_run = await payroll_run_service.get_latest_finalized_run(curr_user)
 
             if latest_run:
@@ -132,7 +139,12 @@ class EmployeePayService:
                 details={"org_id": org_id},
             )
             return EmployeePayResponse.model_validate(pay_db)
-        except EmployeePayExistsError, InvalidEmployeePayEffectiveFromError:
+        except (
+            EmployeePayExistsError,
+            InvalidEmployeePayEffectiveFromError,
+            NotFoundError,
+            EmployeeStatusError,
+        ):
             raise
         except Exception as exc:
             await self._employee_pay_repo.rollback()
@@ -150,6 +162,7 @@ class EmployeePayService:
         curr_user: User | CachedUser,
         employee_id: UUID,
         pay_id: UUID,
+        employee_service: EmployeeService,
         employee_pay_void: EmployeePayVoid,
         payroll_run_service: PayrollRunService,
     ) -> EmployeePayResponse:
@@ -159,6 +172,8 @@ class EmployeePayService:
         await self._employee_pay_repo.set_org_id_async(org_id)
 
         try:
+            await employee_service.get_org_employee(employee_id, org_id)
+
             pay: EmployeePayModel | None = await self._employee_pay_repo.get_record(
                 id=pay_id,
                 employee_id=employee_id,

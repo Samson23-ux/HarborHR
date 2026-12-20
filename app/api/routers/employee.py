@@ -97,11 +97,11 @@ async def search_employees(
 async def get_employee(
     request: Request,
     id: UUID,
-    details: bool = False,
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
     employee_service: EmployeeServiceDep,
+    details: bool = False,
 ):
     employee: (
         EmployeeResponse | EmployeeResponseWithDetails
@@ -169,6 +169,7 @@ async def create_employee_pay(
     request: Request,
     id: UUID,
     employee_pay: EmployeePay,
+    employee_service: EmployeeServiceDep,
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
@@ -177,7 +178,7 @@ async def create_employee_pay(
 ):
     employee_pay_response: EmployeePayResponse = (
         await employee_pay_service.create_employee_pay(
-            curr_user, id, employee_pay, payroll_run_service
+            curr_user, id, employee_service, employee_pay, payroll_run_service
         )
     )
     return SuccessResponse(
@@ -197,6 +198,7 @@ async def void_employee_pay(
     id: UUID,
     pay_id: UUID,
     employee_pay_void: EmployeePayVoid,
+    employee_service: EmployeeServiceDep,
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
@@ -205,7 +207,12 @@ async def void_employee_pay(
 ):
     employee_pay_response: EmployeePayResponse = (
         await employee_pay_service.void_employee_pay(
-            curr_user, id, pay_id, employee_pay_void, payroll_run_service
+            curr_user,
+            id,
+            pay_id,
+            employee_service,
+            employee_pay_void,
+            payroll_run_service,
         )
     )
     return SuccessResponse(
@@ -224,6 +231,7 @@ async def create_employment_period(
     request: Request,
     id: UUID,
     employment_period: EmploymentPeriod,
+    employee_service: EmployeeServiceDep,
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
@@ -232,7 +240,7 @@ async def create_employment_period(
 ):
     employment_period_response: EmploymentPeriodResponse = (
         await employment_period_service.create_employment_period(
-            curr_user, id, employment_period, uow
+            curr_user, id, employee_service, employment_period, uow
         )
     )
     return SuccessResponse(
@@ -252,6 +260,7 @@ async def update_employment_period(
     request: Request,
     id: UUID,
     employment_period_update: EmploymentPeriodUpdate,
+    employee_service: EmployeeServiceDep,
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
@@ -260,7 +269,7 @@ async def update_employment_period(
 ):
     employment_period: EmploymentPeriodResponse = (
         await employment_period_service.update_employment_period(
-            curr_user, id, employment_period_update, uow
+            curr_user, id, employee_service, employment_period_update, uow
         )
     )
     return SuccessResponse(
