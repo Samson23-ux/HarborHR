@@ -80,7 +80,8 @@ from app.worker.tasks.run import calculate_run
 
 SECURITY = Security()
 SETTINGS = get_settings()
-FK_KEY_ERROR_RE = r"Key \((\w+)\)=\((.+?)\)"
+# matches single and composite keys, e.g. "Key (employee_id, organization_id)=(a, b)"
+FK_KEY_ERROR_RE = r"Key \(([^)]+)\)=\(([^)]+)\)"
 
 
 class PayrollRunService:
@@ -235,11 +236,16 @@ class PayrollRunService:
         cause = exc.orig.__cause__
 
         if isinstance(cause, ForeignKeyViolationError):
-            match = re.search(FK_KEY_ERROR_RE, getattr(cause, "detail", ""))
-            key = match.group(1) if match else None
-            value = match.group(2) if match else None
+            match = re.search(FK_KEY_ERROR_RE, getattr(cause, "detail", "") or "")
+            keys = dict(
+                zip(
+                    (k.strip() for k in match.group(1).split(",")),
+                    (v.strip() for v in match.group(2).split(",")),
+                )
+            ) if match else {}
+            value = keys.get("employee_id")
 
-            if key == "employee_id":
+            if value is not None:
                 sentry_logger.warning(
                     "Employee not found for one-off value",
                     details={"org_id": org_id, "employee_id": value},
