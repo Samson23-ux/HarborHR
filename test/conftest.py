@@ -460,7 +460,7 @@ async def add_statutory_rule_to_db(
         "relief_percentage": "0.2",
         "employee_pension_rate": "8.0",
         "employer_pension_rate": "10.0",
-        "tax_bands": {"bands": []},
+        "tax_bands": {"7.00": "300000.00"},
         "version": version,
         "effective_from": effective_from,
         "created_by": created_by,

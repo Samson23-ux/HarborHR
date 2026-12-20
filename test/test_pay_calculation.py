@@ -4,14 +4,14 @@ import pytest
 
 from app.api.services.pay_calculation import PayCalculation
 
-# Rule version 2026-01 (R-43): band -> (rate, band width)
+# Rule version 2026-01 (R-43): rate -> band width, as stored in jsonb
 TAX_BANDS = {
-    "1": (Decimal("7.00"), Decimal("300000.00")),
-    "2": (Decimal("11.00"), Decimal("300000.00")),
-    "3": (Decimal("15.00"), Decimal("500000.00")),
-    "4": (Decimal("19.00"), Decimal("500000.00")),
-    "5": (Decimal("21.00"), Decimal("1600000.00")),
-    "6": (Decimal("24.00"), Decimal("3200000.00")),
+    "7.00": "300000.00",
+    "11.00": "300000.00",
+    "15.00": "500000.00",
+    "19.00": "500000.00",
+    "21.00": "1600000.00",
+    "24.00": "3200000.00",
 }
 RELIEF_BASE = Decimal("200000.00")
 RELIEF_RATE = Decimal("20.00")

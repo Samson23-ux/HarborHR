@@ -1,13 +1,19 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 from app.api.schemas.pagination import ListQuery
 
 SORT_FIELDS = Literal["created_at", "-created_at", "effective_from", "-effective_from"]
+
+TaxRate = Annotated[Decimal, Field(ge=0, le=100, decimal_places=2)]
+BandAmount = Annotated[Decimal, Field(gt=0, max_digits=14, decimal_places=2)]
+
+# {rate_percent: band_amount}, e.g. {"7": "300000.00", "11": "300000.00"}
+TaxBands = Annotated[dict[TaxRate, BandAmount], Field(min_length=1)]
 
 
 class StatutoryRuleBase(BaseModel):
@@ -17,8 +23,13 @@ class StatutoryRuleBase(BaseModel):
     relief_percentage: Decimal = Field(..., max_digits=3)
     employee_pension_rate: Decimal = Field(..., max_digits=3, decimal_places=1)
     employer_pension_rate: Decimal = Field(..., max_digits=3, decimal_places=1)
-    tax_bands: dict
+    tax_bands: TaxBands
     effective_from: date
+
+    @field_serializer("tax_bands")
+    def serialize_tax_bands(self, v: dict[Decimal, Decimal]) -> dict[str, str]:
+        # jsonb needs string keys; string values keep exact decimals
+        return {str(rate): str(amount) for rate, amount in v.items()}
 
     @field_validator("effective_from", mode="after")
     @classmethod

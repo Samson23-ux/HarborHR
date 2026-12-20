@@ -27,7 +27,7 @@ def _rule_payload(effective_from: date | None = None) -> dict:
         "relief_percentage": "0.2",
         "employee_pension_rate": "8.0",
         "employer_pension_rate": "10.0",
-        "tax_bands": {"bands": [{"limit": "300000", "rate": "7"}]},
+        "tax_bands": {"7": "300000"},
         "effective_from": (effective_from or _future_date()).isoformat(),
     }
 

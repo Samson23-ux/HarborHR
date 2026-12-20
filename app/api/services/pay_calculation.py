@@ -209,7 +209,13 @@ class PayCalculation:
     def calculate_annual_tax(self, tax_bands: dict, annual_taxable: Decimal):
         tax: Decimal = Decimal("0.00")
 
-        for rate, value in tax_bands.values():
+        # {rate: band amount}; jsonb returns strings in its own key order, so
+        # convert and apply bands from the lowest rate up
+        bands = sorted(
+            (Decimal(rate), Decimal(value)) for rate, value in tax_bands.items()
+        )
+
+        for rate, value in bands:
             if (annual_taxable - value) < Decimal("0.00"):
                 tax += (rate / 100) * annual_taxable
                 break
