@@ -16,7 +16,8 @@ from app.api.services.email import EmailService
 from app.api.services.event_bus import EventBus
 from app.api.services.task_run import TaskRunService
 from app.core.enum import AppLog, ComputationStatus, EmailStatus, EventType
-from app.worker import celery_app, get_db_session, get_redis_client
+from app.worker.celery_app import celery_app
+from app.worker.db import get_db_session, get_redis_client
 lazy from app.worker.tasks.log import log_event
 
 
