@@ -12,13 +12,14 @@ from app.core.exceptions import (
     CredentialError,
     EmployeePayExistsError,
     EmployeePayVoidNotAllowedError,
+    EmployeeStatusError,
     EntityExistsError,
     ErrorCode,
     GoogleSignInError,
     IdempotencyKeyReusedError,
+    InvalidCursorError,
     InvalidEmployeePayEffectiveFromError,
     InvalidEmploymentPeriodError,
-    InvalidCursorError,
     InvalidOtpError,
     InviteExistsError,
     InviteExpiredError,
@@ -215,6 +216,17 @@ class ExceptionHandler:
                         "Only one pay record can exist for an employee with the "
                         "same effective_from date."
                     ),
+                },
+                status_code=409,
+            ),
+        )
+
+        self._app.add_exception_handler(
+            exc_class_or_status_code=EmployeeStatusError,
+            handler=create_exception_handler(
+                detail={
+                    "status": "error",
+                    "message": "{reason}",
                 },
                 status_code=409,
             ),

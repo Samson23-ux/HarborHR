@@ -193,6 +193,14 @@ class ActiveEmploymentPeriodError(AppException):
         super().__init__(ErrorCode.ACTIVE_EMPLOYMENT_PERIOD)
 
 
+class EmployeeStatusError(AppException):
+    """The employee's active state does not allow the action"""
+
+    def __init__(self, reason: str):
+        super().__init__(ErrorCode.EMPLOYEE_STATUS_CONFLICT)
+        self.reason = reason
+
+
 class EmployeePayExistsError(AppException):
     """A pay record with the same effective_from already exists for the employee"""
 

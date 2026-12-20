@@ -33,6 +33,7 @@ from app.api.services.role import RoleService
 from app.api.services.user import UserService
 from app.core.enum import AppLog
 from app.core.exceptions import (
+    EmployeeStatusError,
     EntityExistsError,
     InvalidCursorError,
     InvalidEmployeePayEffectiveFromError,
@@ -562,7 +563,6 @@ class EmployeeService:
             employee: Employee | None = await self._employee_repo.get_employee(
                 id=employee_id,
                 organization_id=org_id,
-                is_active=True,
             )
 
             if not employee:
@@ -572,6 +572,14 @@ class EmployeeService:
                     details={"org_id": org_id},
                 )
                 raise NotFoundError(entity="Employee")
+
+            if not employee.is_active:
+                sentry_logger.warning(
+                    "Employee {employee_id} is already inactive",
+                    employee_id=employee_id,
+                    details={"org_id": org_id},
+                )
+                raise EmployeeStatusError(reason="Employee is already inactive")
 
             prev_employee = employee
 
@@ -600,7 +608,7 @@ class EmployeeService:
                 employee_id=employee_id,
                 details={"org_id": org_id},
             )
-        except NotFoundError:
+        except NotFoundError, EmployeeStatusError:
             raise
         except Exception as exc:
             await self._employee_repo.rollback()
@@ -627,7 +635,6 @@ class EmployeeService:
             employee: Employee | None = await self._employee_repo.get_employee(
                 id=employee_id,
                 organization_id=org_id,
-                is_active=False,
             )
 
             if not employee:
@@ -637,6 +644,14 @@ class EmployeeService:
                     details={"org_id": org_id},
                 )
                 raise NotFoundError(entity="Employee")
+
+            if employee.is_active:
+                sentry_logger.warning(
+                    "Employee {employee_id} is already active",
+                    employee_id=employee_id,
+                    details={"org_id": org_id},
+                )
+                raise EmployeeStatusError(reason="Employee is already active")
 
             prev_employee = employee
 
@@ -667,7 +682,7 @@ class EmployeeService:
                 details={"org_id": org_id},
             )
             return EmployeeResponse.model_validate(employee)
-        except NotFoundError:
+        except NotFoundError, EmployeeStatusError:
             raise
         except Exception as exc:
             await self._employee_repo.rollback()
