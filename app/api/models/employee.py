@@ -12,6 +12,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -58,6 +59,7 @@ class Employee(Base):
 
     __table_args__ = (
         PrimaryKeyConstraint("id", name="employees_pk"),
+        UniqueConstraint("id", "organization_id", name="employee_organization_uq"),
         Index("idx_employees_org_id", "organization_id"),
         Index("idx_employees_is_active", "is_active"),
         Index(
@@ -97,20 +99,8 @@ class EmploymentPeriod(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID, server_default=text("uuid_generate_v7()")
     )
-    employee_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey(
-            "employees.id", name="employment_period_employee_fk", ondelete="RESTRICT"
-        ),
-    )
-    organization_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey(
-            "organizations.id",
-            name="employment_periods_organization_fk",
-            ondelete="RESTRICT",
-        ),
-    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(UUID)
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID)
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date | None] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(
@@ -120,6 +110,12 @@ class EmploymentPeriod(Base):
     __table_args__ = (
         PrimaryKeyConstraint("id", name="employment_periods_pk"),
         Index("idx_employment_periods_org_id", "organization_id"),
+        ForeignKeyConstraint(
+            ["employee_id", "organization_id"],
+            ["employees.id", "employees.organization_id"],
+            ondelete="RESTRICT",
+            name="period_employee_org_fk",
+        ),
         Index("idx_employment_period_sort", "start_date", "end_date", "id"),
         CheckConstraint(
             "end_date IS NULL OR end_date >= start_date", name="ck_employment_period"
@@ -142,18 +138,8 @@ class EmployeePay(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID, server_default=text("uuid_generate_v7()")
     )
-    employee_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey(
-            "employees.id", name="employee_pay_employee_fk", ondelete="RESTRICT"
-        ),
-    )
-    organization_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey(
-            "organizations.id", name="employee_pay_organization_fk", ondelete="RESTRICT"
-        ),
-    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(UUID)
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID)
     basic: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
     housing: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
     transport: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
@@ -181,6 +167,12 @@ class EmployeePay(Base):
 
     __table_args__ = (
         PrimaryKeyConstraint("id", name="employee_pay_pk"),
+        ForeignKeyConstraint(
+            ["employee_id", "organization_id"],
+            ["employees.id", "employees.organization_id"],
+            ondelete="RESTRICT",
+            name="pay_employee_org_fk",
+        ),
         Index("idx_employee_pay_org_id", "organization_id"),
         Index("idx_employee_pay_sort", "effective_from", "version"),
         UniqueConstraint("employee_id", "version", name="pay_version_unique"),
@@ -196,18 +188,8 @@ class EmployeeLog(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID, server_default=text("uuid_generate_v7()")
     )
-    employee_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey(
-            "employees.id", name="employee_log_employee_fk", ondelete="RESTRICT"
-        ),
-    )
-    organization_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey(
-            "organizations.id", name="employee_log_organization_fk", ondelete="RESTRICT"
-        ),
-    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(UUID)
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID)
     previous_values: Mapped[dict | None] = mapped_column(JSONB)
     current_values: Mapped[dict] = mapped_column(JSONB)
     reason: Mapped[str] = mapped_column(String)
@@ -219,4 +201,12 @@ class EmployeeLog(Base):
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
 
-    __table_args__ = (PrimaryKeyConstraint("id", name="employee_log_pk"),)
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="employee_log_pk"),
+        ForeignKeyConstraint(
+            ["employee_id", "organization_id"],
+            ["employees.id", "employees.organization_id"],
+            ondelete="RESTRICT",
+            name="employee_log_employee_org_fk",
+        ),
+    )

@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -26,20 +27,12 @@ class Payslip(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID, server_default=text("uuid_generate_v7()")
     )
-    organization_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey(
-            "organizations.id", name="payslip_organization_fk", ondelete="RESTRICT"
-        ),
-    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID)
     payroll_run_id: Mapped[uuid.UUID] = mapped_column(
         UUID,
         ForeignKey("payroll_run.id", name="payslip_run_id_fk", ondelete="RESTRICT"),
     )
-    employee_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey("employees.id", name="payslip_employee_fk", ondelete="RESTRICT"),
-    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(UUID)
     gross: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
     pensionable_pay: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
     employee_pension: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
@@ -68,6 +61,12 @@ class Payslip(Base):
 
     __table_args__ = (
         PrimaryKeyConstraint("id", name="payslip_pk"),
+        ForeignKeyConstraint(
+            ["employee_id", "organization_id"],
+            ["employees.id", "employees.organization_id"],
+            ondelete="RESTRICT",
+            name="payslip_employee_org_fk",
+        ),
         Index("idx_payslip_org_id_run", "organization_id", "payroll_run_id"),
         UniqueConstraint(
             "payroll_run_id", "employee_id", name="payslip_run_employee_unique"

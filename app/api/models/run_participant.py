@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     PrimaryKeyConstraint,
     text,
@@ -22,18 +23,8 @@ class RunParticipant(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID, server_default=text("uuid_generate_v7()")
     )
-    organization_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey(
-            "organizations.id",
-            name="run_participants_organization_fk",
-            ondelete="RESTRICT",
-        ),
-    )
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey("users.id", name="run_participants_user_id_fk", ondelete="RESTRICT"),
-    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID)
     payroll_run_id: Mapped[uuid.UUID] = mapped_column(
         UUID,
         ForeignKey(
@@ -49,6 +40,12 @@ class RunParticipant(Base):
 
     __table_args__ = (
         PrimaryKeyConstraint("id", name="run_participants_pk"),
+        ForeignKeyConstraint(
+            ["user_id", "organization_id"],
+            ["users.id", "users.organization_id"],
+            ondelete="RESTRICT",
+            name="participant_user_org_fk",
+        ),
         Index("idx_run_participants_org_id", "organization_id"),
         Index("idx_run_participants_run_user", "payroll_run_id", "user_id"),
     )

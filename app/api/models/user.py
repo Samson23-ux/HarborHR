@@ -13,6 +13,7 @@ from sqlalchemy import (
     Index,
     PrimaryKeyConstraint,
     String,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -64,6 +65,11 @@ class User(Base):
                 google_id IS NOT NULL AND google_email IS NOT NULL
             """,
             name="users_auth_ck",
+        ),
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="user_organization_uq",
         ),
         Index("idx_users_email", "email"),
         Index("idx_users_role_id", "role_id"),

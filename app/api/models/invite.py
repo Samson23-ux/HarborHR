@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     PrimaryKeyConstraint,
     Text,
@@ -29,16 +30,8 @@ class Invite(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID, server_default=text("uuid_generate_v7()")
     )
-    employee_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey("employees.id", name="invites_employee_fk", ondelete="RESTRICT"),
-    )
-    organization_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey(
-            "organizations.id", name="invites_organization_fk", ondelete="RESTRICT"
-        ),
-    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(UUID)
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID)
     hashed_token: Mapped[str] = mapped_column(Text, unique=True)
     created_by: Mapped[uuid.UUID] = mapped_column(
         UUID,
@@ -58,6 +51,12 @@ class Invite(Base):
 
     __table_args__ = (
         PrimaryKeyConstraint("id", name="invites_pk"),
+        ForeignKeyConstraint(
+            ["employee_id", "organization_id"],
+            ["employees.id", "employees.organization_id"],
+            ondelete="RESTRICT",
+            name="invite_employee_org_fk",
+        ),
         Index(
             "idx_invites_active",
             "employee_id",

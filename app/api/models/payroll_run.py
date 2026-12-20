@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Numeric,
     PrimaryKeyConstraint,
@@ -81,22 +82,12 @@ class RunOneOffValue(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID, server_default=text("uuid_generate_v7()")
     )
-    organization_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey(
-            "organizations.id",
-            name="run_one_off_value_organization_fk",
-            ondelete="RESTRICT",
-        ),
-    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID)
     payroll_run_id: Mapped[uuid.UUID] = mapped_column(
         UUID,
         ForeignKey("payroll_run.id", name="run_one_off_run_id_fk", ondelete="RESTRICT"),
     )
-    employee_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey("employees.id", name="run_one_off_employee_fk", ondelete="RESTRICT"),
-    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(UUID)
     bonus: Mapped[Decimal | None] = mapped_column(Numeric(precision=14, scale=2))
     reimbursement: Mapped[Decimal | None] = mapped_column(
         Numeric(precision=14, scale=2)
@@ -112,6 +103,12 @@ class RunOneOffValue(Base):
 
     __table_args__ = (
         PrimaryKeyConstraint("id", name="run_one_off_pk"),
+        ForeignKeyConstraint(
+            ["employee_id", "organization_id"],
+            ["employees.id", "employees.organization_id"],
+            ondelete="RESTRICT",
+            name="one_off_employee_org_fk",
+        ),
         Index("idx_run_one_off_value_org_id_run", "organization_id", "payroll_run_id"),
         UniqueConstraint("payroll_run_id", "employee_id", name="run_one_off_unique"),
     )
