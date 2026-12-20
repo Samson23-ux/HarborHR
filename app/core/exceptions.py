@@ -30,6 +30,13 @@ class ServerError(AppException):
         super().__init__(ErrorCode.INTERNAL_ERROR)
 
 
+class InvalidCursorError(AppException):
+    """Pagination cursor could not be decoded"""
+
+    def __init__(self):
+        super().__init__(ErrorCode.INVALID_CURSOR)
+
+
 class ServiceUnavailable(AppException):
     """Service unavailable temporarily"""
 

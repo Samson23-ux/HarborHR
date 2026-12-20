@@ -6,7 +6,6 @@ from sqlalchemy.orm import joinedload
 from app.api.models.user import User
 from app.api.repo.base import BaseRepository
 from app.api.schemas.user import UserBase
-from app.utils import parse_iso_datetime
 
 
 class UserRepository(BaseRepository[UserBase, User]):
@@ -48,14 +47,8 @@ class UserRepository(BaseRepository[UserBase, User]):
 
         return stmt
 
-    def _parse_cursor_value(self, val: Any) -> tuple[bool, Any]:
-        is_valid = True
-
-        if isinstance(val, str) and val.endswith("+00:00"):
-            val = parse_iso_datetime(val)
-            is_valid = val is not None
-
-        return is_valid, val
+    def _parse_cursor_value(self, val: Any, sort_type: str) -> tuple[bool, Any]:
+        return super()._parse_cursor_value(val, sort_type)
 
     def _get_sort_fields(self, sort: str) -> tuple[list[str], Any, str]:
         sortable_fields: dict = {

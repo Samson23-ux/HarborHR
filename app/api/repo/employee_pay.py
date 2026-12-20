@@ -52,8 +52,8 @@ class EmployeePayRepository(BaseRepository[EmployeePaySchema, EmployeePayModel])
 
         return self.SORT_FIELDS, column, sort_field
 
-    def _parse_cursor_value(self, val):
-        return super()._parse_cursor_value(val)
+    def _parse_cursor_value(self, val, sort_type):
+        return super()._parse_cursor_value(val, sort_type)
 
     async def create_employee_pay(
         self, pay: EmployeePaySchema, **filters

@@ -10,7 +10,6 @@ from app.api.models.payslip import Payslip, PayslipSegment
 from app.api.repo.base import BaseRepository
 from app.api.schemas.payslip import PayslipBase, PayslipListQuery, PayslipSegmentBase
 from app.core.enum import PayrollRunStatus
-from app.utils import parse_iso_datetime
 
 EMPLOYEE_VISIBLE_RUN_STATUSES = (PayrollRunStatus.APPROVED, PayrollRunStatus.PAID)
 
@@ -54,14 +53,8 @@ class PayslipRepository(BaseRepository[PayslipBase, Payslip]):
 
         return self.SORT_FIELDS, column, sort_field
 
-    def _parse_cursor_value(self, val):
-        is_valid = True
-
-        if isinstance(val, str) and val.endswith("+00:00"):
-            val = parse_iso_datetime(val)
-            is_valid = val is not None
-
-        return is_valid, val
+    def _parse_cursor_value(self, val, sort_type):
+        return super()._parse_cursor_value(val, sort_type)
 
     async def get_negative_net_pay(self, **filters) -> Sequence[UUID]:
         stmt = select(self.model.employee_id).where(
@@ -147,8 +140,8 @@ class PayslipSegmentRepository(BaseRepository[PayslipSegmentBase, PayslipSegment
     def _get_sort_fields(self, sort):
         return super()._get_sort_fields(sort)
 
-    def _parse_cursor_value(self, val):
-        return super()._parse_cursor_value(val)
+    def _parse_cursor_value(self, val, sort_type):
+        return super()._parse_cursor_value(val, sort_type)
 
     def create_payslip_segments(self, segments: list[dict]):
         self.sync_session.execute(insert(self.model, segments))

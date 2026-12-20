@@ -11,7 +11,7 @@ from app.api.schemas.payroll_run import (
     RunParticipantResponse,
 )
 from app.api.schemas.user import CachedUser
-from app.core.exceptions import NotFoundError, ServerError
+from app.core.exceptions import InvalidCursorError, NotFoundError, ServerError
 
 
 class RunParticipantService:
@@ -58,7 +58,7 @@ class RunParticipantService:
                 RunParticipantResponse.model_validate(participant)
                 for participant in participants
             ], cursor
-        except NotFoundError:
+        except NotFoundError, InvalidCursorError:
             raise
         except Exception as exc:
             sentry_sdk.capture_exception(exc)

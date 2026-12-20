@@ -8,7 +8,6 @@ from app.api.schemas.payroll_run import (
     RunParticipantBase,
     RunParticipantListQuery,
 )
-from app.utils import parse_iso_datetime
 
 
 class RunParticipantRepository(BaseRepository[RunParticipantBase, RunParticipant]):
@@ -54,14 +53,8 @@ class RunParticipantRepository(BaseRepository[RunParticipantBase, RunParticipant
 
         return self.SORT_FIELDS, column, sort_field
 
-    def _parse_cursor_value(self, val):
-        is_valid = True
-
-        if isinstance(val, str) and val.endswith("+00:00"):
-            val = parse_iso_datetime(val)
-            is_valid = val is not None
-
-        return is_valid, val
+    def _parse_cursor_value(self, val, sort_type):
+        return super()._parse_cursor_value(val, sort_type)
 
     async def get_participants(
         self, list_query: RunParticipantListQuery, **filters

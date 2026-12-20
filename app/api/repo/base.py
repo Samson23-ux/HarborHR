@@ -14,7 +14,9 @@ from sqlalchemy.orm import Session
 
 from app.api.models.base import Base
 from app.api.schemas.pagination import ListQuery
+from app.core.exceptions import InvalidCursorError
 from app.database.session import TENANT_KEY
+from app.utils import parse_iso_datetime
 
 Entity = TypeVar("Entity", bound=BaseModel)
 SqlAlchemyModel = TypeVar("SqlAlchemyModel", bound=Base)
@@ -117,6 +119,21 @@ class BaseRepository[Entity: BaseModel, SqlAlchemyModel: Base](ABC):
         payload_string: str = json.dumps(payload)
         return base64.urlsafe_b64encode(payload_string.encode(), padded=False).decode()
 
+    @staticmethod
+    def _sort_type_of(python_type: type | None) -> str:
+        # datetime first, as it is a subclass of date
+        if python_type and issubclass(python_type, datetime):
+            return "datetime"
+        if python_type and issubclass(python_type, date):
+            return "date"
+        return "value"
+
+    def _sort_python_type(self, sort_field: str) -> type | None:
+        try:
+            return getattr(self.model, sort_field).type.python_type
+        except AttributeError, NotImplementedError:
+            return None
+
     async def decode_cursor(
         self,
         cursor_string: str,
@@ -124,34 +141,48 @@ class BaseRepository[Entity: BaseModel, SqlAlchemyModel: Base](ABC):
         curr_order: str,
         sort_fields: list[str],
     ) -> dict | None:
-        try:
-            if not cursor_string:
-                return
+        """None restarts from the first page: no cursor, or a valid cursor from a
+        different sort/order. A cursor that cannot be decoded is rejected"""
+        if not cursor_string:
+            return
 
+        try:
             cursor_string = base64.urlsafe_b64decode(cursor_string, padded=False)
             cursor_payload = json.loads(cursor_string)
 
-            if (
-                curr_sort_field != cursor_payload["sort_field"]
-                or cursor_payload["sort_field"] not in sort_fields
-            ):
-                return
+            if cursor_payload["sort_field"] not in sort_fields:
+                raise InvalidCursorError()
+
+            # the tag must match the column, or a tampered cursor could send a
+            # value postgres cannot compare with it
+            python_type = self._sort_python_type(cursor_payload["sort_field"])
+            if cursor_payload["sort_type"] != self._sort_type_of(python_type):
+                raise InvalidCursorError()
 
             is_sort_value_valid, sort_value = self._parse_cursor_value(
-                cursor_payload["sort_value"]
+                cursor_payload["sort_value"], cursor_payload["sort_type"]
             )
 
+            # only types json round-trips as-is (plus the parsed dates) can be
+            # checked; uuid/decimal/enum values arrive as strings
+            checkable = (str, int, float, bool, date, datetime)
+            if python_type in checkable and not isinstance(sort_value, python_type):
+                raise InvalidCursorError()
+
             if not is_sort_value_valid:
-                return
-            else:
-                cursor_payload["sort_value"] = sort_value
+                raise InvalidCursorError()
+            cursor_payload["sort_value"] = sort_value
 
             try:
                 cursor_payload["last_id"] = UUID(cursor_payload["last_id"])
             except ValueError, AttributeError:
-                return
+                raise InvalidCursorError()
 
-            if cursor_payload["order"] != curr_order:
+            # the client changed sort or order mid-pagination; start over
+            if (
+                cursor_payload["sort_field"] != curr_sort_field
+                or cursor_payload["order"] != curr_order
+            ):
                 return
 
             return cursor_payload
@@ -162,8 +193,8 @@ class BaseRepository[Entity: BaseModel, SqlAlchemyModel: Base](ABC):
             binascii_error,
             UnicodeDecodeError,
             json.JSONDecodeError,
-        ):
-            return
+        ) as exc:
+            raise InvalidCursorError() from exc
 
     async def sort_and_paginate(self, stmt: Select, list_query: ListQuery) -> dict:
         # sort is a field name, prefixed with "-" for descending (e.g. "-created_at")
@@ -222,12 +253,16 @@ class BaseRepository[Entity: BaseModel, SqlAlchemyModel: Base](ABC):
         if records:
             sort_value = getattr(records[: list_query.limit][-1], sort_field)
 
-            if isinstance(sort_value, (datetime, date)):
+            # the type travels with the value so decoding never has to guess
+            sort_type = self._sort_type_of(type(sort_value))
+
+            if sort_type != "value":
                 sort_value = sort_value.isoformat()
 
             payload: dict = {
                 "sort_field": sort_field,
                 "sort_value": sort_value,
+                "sort_type": sort_type,
                 "last_id": str(records[: list_query.limit][-1].id),
                 "order": order,
             }
@@ -273,8 +308,26 @@ class BaseRepository[Entity: BaseModel, SqlAlchemyModel: Base](ABC):
         return [""], "", ""
 
     @abstractmethod
-    def _parse_cursor_value(self, val: Any) -> tuple[bool, Any]:
-        return False, ""
+    def _parse_cursor_value(self, val: Any, sort_type: str) -> tuple[bool, Any]:
+        """restore the sort value to the type recorded when the cursor was made,
+        so the keyset comparison matches the column type"""
+        if sort_type == "value":
+            return True, val
+
+        if not isinstance(val, str):
+            return False, val
+
+        if sort_type == "datetime":
+            parsed = parse_iso_datetime(val)
+            return parsed is not None, parsed
+
+        if sort_type == "date":
+            try:
+                return True, date.fromisoformat(val)
+            except ValueError:
+                return False, val
+
+        return False, val
 
     # sync db queries
     def get_sync_records(self, **filters) -> Sequence[SqlAlchemyModel]:

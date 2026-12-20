@@ -15,7 +15,6 @@ from app.api.schemas.employee import (
 )
 from app.api.schemas.log import LogBase
 from app.core.config import get_settings
-from app.utils import parse_iso_datetime
 
 SETTINGS = get_settings()
 
@@ -64,14 +63,8 @@ class EmployeeRepository(BaseRepository[EmployeeBase, Employee]):
 
         return self.SORT_FIELDS, column, sort_field
 
-    def _parse_cursor_value(self, val):
-        is_valid = True
-
-        if isinstance(val, str) and val.endswith("+00:00"):
-            val = parse_iso_datetime(val)
-            is_valid = val is not None
-
-        return is_valid, val
+    def _parse_cursor_value(self, val, sort_type):
+        return super()._parse_cursor_value(val, sort_type)
 
     async def create_employee(self, employee: EmployeeInDb) -> Employee | None:
         res = await self.async_session.execute(
@@ -191,5 +184,5 @@ class EmployeeLogRepository(BaseRepository[LogBase, EmployeeLog]):
     def _get_sort_fields(self, sort):
         return super()._get_sort_fields(sort)
 
-    def _parse_cursor_value(self, val):
-        return super()._parse_cursor_value(val)
+    def _parse_cursor_value(self, val, sort_type):
+        return super()._parse_cursor_value(val, sort_type)

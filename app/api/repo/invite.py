@@ -9,7 +9,6 @@ from app.api.models.invite import Invite
 from app.api.repo.base import BaseRepository
 from app.api.schemas.invite import InviteInDb, InviteListQuery
 from app.core.enum import InviteStatus
-from app.utils import parse_iso_datetime
 
 
 class InviteRepository(BaseRepository[InviteInDb, Invite]):
@@ -55,14 +54,8 @@ class InviteRepository(BaseRepository[InviteInDb, Invite]):
 
         return self.SORT_FIELDS, column, sort_field
 
-    def _parse_cursor_value(self, val):
-        is_valid = True
-
-        if isinstance(val, str) and val.endswith("+00:00"):
-            val = parse_iso_datetime(val)
-            is_valid = val is not None
-
-        return is_valid, val
+    def _parse_cursor_value(self, val, sort_type):
+        return super()._parse_cursor_value(val, sort_type)
 
     async def create_invite(self, invite: InviteInDb) -> Invite | None:
         stmt = (

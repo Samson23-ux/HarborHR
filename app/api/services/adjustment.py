@@ -21,6 +21,7 @@ from app.core.exceptions import (
     AdjustmentRunNotFinalError,
     ApproverNotEligibleError,
     EntityExistsError,
+    InvalidCursorError,
     NotFoundError,
     ServerError,
 )
@@ -264,7 +265,7 @@ class AdjustmentService:
                 AdjustmentResponse.model_validate(adjustment)
                 for adjustment in adjustments
             ], cursor
-        except NotFoundError:
+        except NotFoundError, InvalidCursorError:
             raise
         except Exception as exc:
             sentry_sdk.capture_exception(exc)

@@ -34,6 +34,7 @@ from app.api.services.user import UserService
 from app.core.enum import AppLog
 from app.core.exceptions import (
     EntityExistsError,
+    InvalidCursorError,
     InvalidEmployeePayEffectiveFromError,
     NotFoundError,
     ServerError,
@@ -367,7 +368,7 @@ class EmployeeService:
             return self._employees_response(
                 employees, org_id, list_query.details
             ), cursor
-        except NotFoundError:
+        except NotFoundError, InvalidCursorError:
             raise
         except Exception as exc:
             sentry_sdk.capture_exception(exc)
@@ -403,7 +404,7 @@ class EmployeeService:
                 raise NotFoundError(entity="Employees")
 
             return self._employees_response(employees, org_id), cursor
-        except NotFoundError:
+        except NotFoundError, InvalidCursorError:
             raise
         except Exception as exc:
             sentry_sdk.capture_exception(exc)

@@ -14,7 +14,12 @@ from app.api.schemas.statutory_rules import (
     StatutoryRuleResponse,
 )
 from app.api.schemas.user import CachedUser
-from app.core.exceptions import EntityExistsError, NotFoundError, ServerError
+from app.core.exceptions import (
+    EntityExistsError,
+    InvalidCursorError,
+    NotFoundError,
+    ServerError,
+)
 
 
 class StatutoryRuleService:
@@ -39,7 +44,7 @@ class StatutoryRuleService:
             return [
                 StatutoryRuleResponse.model_validate(rule) for rule in rules
             ], cursor
-        except NotFoundError:
+        except NotFoundError, InvalidCursorError:
             raise
         except Exception as exc:
             sentry_sdk.capture_exception(exc)

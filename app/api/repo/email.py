@@ -21,5 +21,5 @@ class EmailRepository(BaseRepository[EmailBase, Email]):
     def _get_sort_fields(self, sort):
         return super()._get_sort_fields(sort)
 
-    def _parse_cursor_value(self, val):
-        return super()._parse_cursor_value(val)
+    def _parse_cursor_value(self, val, sort_type):
+        return super()._parse_cursor_value(val, sort_type)

@@ -14,7 +14,6 @@ from app.api.schemas.adjustment import (
 )
 from app.api.schemas.log import LogBase
 from app.core.enum import AdjustmentStatus
-from app.utils import parse_iso_datetime
 
 
 class AdjustmentRepository(BaseRepository[AdjustmentBase, Adjustment]):
@@ -66,14 +65,8 @@ class AdjustmentRepository(BaseRepository[AdjustmentBase, Adjustment]):
 
         return self.SORT_FIELDS, column, sort_field
 
-    def _parse_cursor_value(self, val):
-        is_valid = True
-
-        if isinstance(val, str) and val.endswith("+00:00"):
-            val = parse_iso_datetime(val)
-            is_valid = val is not None
-
-        return is_valid, val
+    def _parse_cursor_value(self, val, sort_type):
+        return super()._parse_cursor_value(val, sort_type)
 
     async def get_adjustments(self, list_query: AdjustmentListQuery, **filters) -> dict:
         filter_conditions = self._get_filters(**filters)
@@ -135,5 +128,5 @@ class AdjustmentLogRepository(BaseRepository[LogBase, AdjustmentLog]):
     def _get_sort_fields(self, sort):
         return super()._get_sort_fields(sort)
 
-    def _parse_cursor_value(self, val):
-        return super()._parse_cursor_value(val)
+    def _parse_cursor_value(self, val, sort_type):
+        return super()._parse_cursor_value(val, sort_type)

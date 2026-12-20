@@ -14,7 +14,7 @@ from app.api.schemas.payslip import (
     PayslipSegmentResponse,
 )
 from app.api.schemas.user import CachedUser
-from app.core.exceptions import NotFoundError, ServerError
+from app.core.exceptions import InvalidCursorError, NotFoundError, ServerError
 
 
 class PayslipService:
@@ -59,7 +59,7 @@ class PayslipService:
                 "Payslips retrieved for employee", details={"org_id": org_id}
             )
             return [self._to_response_with_segment(p) for p in payslips], cursor
-        except NotFoundError:
+        except NotFoundError, InvalidCursorError:
             raise
         except Exception as exc:
             sentry_sdk.capture_exception(exc)

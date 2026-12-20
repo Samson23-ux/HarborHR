@@ -29,6 +29,7 @@ from app.api.services.user import UserService
 from app.core.config import get_settings
 from app.core.enum import InviteStatus
 from app.core.exceptions import (
+    InvalidCursorError,
     InviteExistsError,
     InviteExpiredError,
     InviteUserExistsError,
@@ -126,7 +127,7 @@ class InviteService:
             sentry_logger.info("Invites retrieved", details={"org_id": org_id})
 
             return invites_response, cursor
-        except NotFoundError:
+        except NotFoundError, InvalidCursorError:
             raise
         except Exception as exc:
             sentry_sdk.capture_exception(exc)

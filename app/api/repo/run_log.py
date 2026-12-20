@@ -21,8 +21,8 @@ class RunValueLogRepository(BaseRepository[LogBase, RunValueLog]):
     def _get_sort_fields(self, sort):
         return super()._get_sort_fields(sort)
 
-    def _parse_cursor_value(self, val):
-        return super()._parse_cursor_value(val)
+    def _parse_cursor_value(self, val, sort_type):
+        return super()._parse_cursor_value(val, sort_type)
 
     def insert_value_log(self, logs: list[dict]):
         self.sync_session.execute(insert(self.model), logs)
@@ -48,8 +48,8 @@ class RunStateLogRepository(BaseRepository[LogBase, RunStateLog]):
     def _get_sort_fields(self, sort):
         return super()._get_sort_fields(sort)
 
-    def _parse_cursor_value(self, val):
-        return super()._parse_cursor_value(val)
+    def _parse_cursor_value(self, val, sort_type):
+        return super()._parse_cursor_value(val, sort_type)
 
     def get_run_state_logs(
         self, last_event_id: UUID, **filters

@@ -56,8 +56,8 @@ class EmploymentPeriodRepository(
 
         return self.SORT_FIELDS, column, sort_field
 
-    def _parse_cursor_value(self, val):
-        return super()._parse_cursor_value(val)
+    def _parse_cursor_value(self, val, sort_type):
+        return super()._parse_cursor_value(val, sort_type)
 
     async def get_latest_employment_period(
         self, employee_id: UUID, organization_id: UUID

@@ -64,6 +64,7 @@ from app.core.enum import (
 from app.core.exceptions import (
     ApproverNotEligibleError,
     IdempotencyKeyReusedError,
+    InvalidCursorError,
     NegativeNetPayError,
     NotFoundError,
     PayrollRunLockedError,
@@ -298,7 +299,7 @@ class PayrollRunService:
                 details={"org_id": org_id},
             )
             return [PayrollRunResponse.model_validate(run) for run in runs], cursor
-        except NotFoundError:
+        except NotFoundError, InvalidCursorError:
             raise
         except Exception as exc:
             sentry_sdk.capture_exception(exc)
@@ -497,7 +498,7 @@ class PayrollRunService:
                 details={"org_id": org_id},
             )
             return summaries, cursor
-        except NotFoundError:
+        except NotFoundError, InvalidCursorError:
             raise
         except Exception as exc:
             sentry_sdk.capture_exception(exc)
@@ -576,7 +577,7 @@ class PayrollRunService:
                 details={"org_id": org_id},
             )
             return remittances, cursor
-        except NotFoundError:
+        except NotFoundError, InvalidCursorError:
             raise
         except Exception as exc:
             sentry_sdk.capture_exception(exc)
@@ -650,7 +651,7 @@ class PayrollRunService:
                 details={"org_id": org_id},
             )
             return payslips_with_segments, cursor
-        except NotFoundError:
+        except NotFoundError, InvalidCursorError:
             raise
         except Exception as exc:
             sentry_sdk.capture_exception(exc)

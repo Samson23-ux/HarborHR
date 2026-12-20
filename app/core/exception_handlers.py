@@ -18,6 +18,7 @@ from app.core.exceptions import (
     IdempotencyKeyReusedError,
     InvalidEmployeePayEffectiveFromError,
     InvalidEmploymentPeriodError,
+    InvalidCursorError,
     InvalidOtpError,
     InviteExistsError,
     InviteExpiredError,
@@ -274,6 +275,17 @@ class ExceptionHandler:
                     "message": "A user account already exists for this invite.",
                 },
                 status_code=409,
+            ),
+        )
+
+        self._app.add_exception_handler(
+            exc_class_or_status_code=InvalidCursorError,
+            handler=create_exception_handler(
+                status_code=422,
+                detail={
+                    "status": "error",
+                    "message": "Invalid pagination cursor. Restart from the first page",
+                },
             ),
         )
 

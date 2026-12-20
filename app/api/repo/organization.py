@@ -35,8 +35,8 @@ class OrganizationRepository(BaseRepository[OrganizationBase, Organization]):
     def _get_sort_fields(self, sort):
         return super()._get_sort_fields(sort)
 
-    def _parse_cursor_value(self, val):
-        return super()._parse_cursor_value(val)
+    def _parse_cursor_value(self, val, sort_type):
+        return super()._parse_cursor_value(val, sort_type)
 
     async def select_record_id(self, **filters) -> UUID | None:
         filter_conditions: list[Any] = self._get_filters(**filters)

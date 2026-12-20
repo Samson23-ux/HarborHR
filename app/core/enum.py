@@ -133,6 +133,7 @@ class ErrorCode(StrEnum):
 
     # validation
     VALIDATION_ERROR = "VALIDATION_ERROR"
+    INVALID_CURSOR = "INVALID_CURSOR"
 
     # rate limit
     RATE_LIMITED = "RATE_LIMITED"
