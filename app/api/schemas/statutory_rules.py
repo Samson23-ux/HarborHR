@@ -19,17 +19,19 @@ TaxBands = Annotated[dict[TaxRate, BandAmount], Field(min_length=1)]
 class StatutoryRuleBase(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, from_attributes=True)
 
-    relief: Decimal = Field(..., max_digits=14, decimal_places=2)
-    relief_percentage: Decimal = Field(..., max_digits=3)
+    relief: Decimal = Field(..., gt=0, max_digits=14, decimal_places=2)
+    relief_percentage: Decimal = Field(..., gt=0, max_digits=3, decimal_places=1)
     employee_pension_rate: Decimal = Field(..., max_digits=3, decimal_places=1)
     employer_pension_rate: Decimal = Field(..., max_digits=3, decimal_places=1)
     tax_bands: TaxBands
-    effective_from: date
 
     @field_serializer("tax_bands")
     def serialize_tax_bands(self, v: dict[Decimal, Decimal]) -> dict[str, str]:
         # jsonb needs string keys; string values keep exact decimals
         return {str(rate): str(amount) for rate, amount in v.items()}
+
+class StatutoryRuleEffectiveFrom(StatutoryRuleBase):
+    effective_from: date
 
     @field_validator("effective_from", mode="after")
     @classmethod
@@ -43,7 +45,7 @@ class StatutoryRuleListQuery(ListQuery):
     sort: SORT_FIELDS = "-created_at"
 
 
-class StatutoryRuleCreate(StatutoryRuleBase):
+class StatutoryRuleCreate(StatutoryRuleEffectiveFrom):
     pass
 
 
@@ -55,4 +57,5 @@ class StatutoryRuleResponse(StatutoryRuleBase):
     id: UUID
     version: int
     created_by: UUID
+    effective_from: date
     created_at: datetime
