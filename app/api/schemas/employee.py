@@ -83,7 +83,6 @@ class EmployeePayVoid(Base):
 class EmployeeBase(Base):
     first_name: CREATE_EMPLOYEE_NAME
     last_name: CREATE_EMPLOYEE_NAME
-    organization_id: UUID
     email: EmailStr | None = None
 
 
@@ -101,6 +100,8 @@ class EmployeeUpdate(Base):
 
 class EmployeeInDb(EmployeeBase):
     id: UUID
+    # always the caller's org, never taken from the request
+    organization_id: UUID
     role_id: UUID
 
 

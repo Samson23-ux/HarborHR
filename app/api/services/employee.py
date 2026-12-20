@@ -259,7 +259,7 @@ class EmployeeService:
                 id=employee_id,
                 first_name=employee_create.first_name,
                 last_name=employee_create.last_name,
-                organization_id=employee_create.organization_id,
+                organization_id=org_id,
                 email=employee_create.email,
                 role_id=role_id,
             )

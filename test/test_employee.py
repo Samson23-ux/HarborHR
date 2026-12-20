@@ -42,11 +42,10 @@ async def _add_run_to_db(
     return run
 
 
-def _employee_payload(organization_id, **overrides) -> dict:
+def _employee_payload(**overrides) -> dict:
     payload = {
         "first_name": "Jane",
         "last_name": "Doe",
-        "organization_id": str(organization_id),
         "email": f"created_{uuid4().hex[:8]}@example.com",
         "role": "employee",
         "employment_period": {"start_date": "2024-01-01"},
@@ -140,7 +139,7 @@ class TestEmployee:
         res = await async_client.post(
             "/employees",
             headers=await _login_user(async_client, user),
-            json=_employee_payload(user["organization_id"]),
+            json=_employee_payload(),
         )
 
         assert res.status_code == 201
@@ -165,7 +164,7 @@ class TestEmployee:
         res = await async_client.post(
             "/employees",
             headers=await _login_user(async_client, user),
-            json=_employee_payload(user["organization_id"], email=email),
+            json=_employee_payload(email=email),
         )
 
         assert res.status_code == 409
