@@ -178,7 +178,7 @@ async def get_run_remittance(
 async def get_payslips(
     id: UUID,
     request: Request,
-    list_query: PayslipListQuery,
+    list_query: Annotated[PayslipListQuery, Query(...)],
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],

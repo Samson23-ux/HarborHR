@@ -71,7 +71,7 @@ class PayslipRepository(BaseRepository[PayslipBase, Payslip]):
             .options(selectinload(self.model.segments))
         )
 
-        return self.sort_and_paginate(stmt, list_query)
+        return await self.sort_and_paginate(stmt, list_query)
 
     async def get_employee_payslips(
         self,
