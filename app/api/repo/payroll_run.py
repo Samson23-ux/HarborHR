@@ -194,14 +194,26 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
         )
         return res.all()
 
-    def get_calculating_run(self) -> Sequence[PayrollRun]:
+    def get_calculating_runs(self) -> Sequence:
+        # security definer function: the recovery task runs across orgs, which
+        # rls would otherwise hide; returns (id, organization_id, last_enqueued_at)
+        res = self.sync_session.execute(
+            text("SELECT id, organization_id, last_enqueued_at FROM calculating_runs()")
+        )
+        return res.all()
+
+    def lock_calculating_run(self, run_id: UUID, organization_id: UUID):
+        # re-read under the run's own org; skips a run that finished meanwhile
         res = self.sync_session.execute(
             select(self.model)
-            .where(self.model.computation_status == ComputationStatus.CALCULATING)
+            .where(
+                self.model.id == run_id,
+                self.model.organization_id == organization_id,
+                self.model.computation_status == ComputationStatus.CALCULATING,
+            )
             .with_for_update()
         )
-
-        return res.scalars().all()
+        return res.scalar()
 
     def get_run(self, **filters) -> PayrollRun | None:
         res = self.sync_session.execute(

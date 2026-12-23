@@ -610,3 +610,6 @@ class TaskRunService:
 
     def get_run(self) -> PayrollRun | None:
         return self._run_repo.get_run(id=self._run_id, organization_id=self._org_id)
+        # callers such as mark_run_as_failed open a fresh session; without the org
+        # set, rls hides the run and the failure is silently never recorded
+        self._run_repo.set_org_id_sync(self._org_id)

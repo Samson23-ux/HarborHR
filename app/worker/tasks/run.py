@@ -156,15 +156,25 @@ def recover_run(self):
     redis_repo = RedisRepository(sync_redis=redis)
 
     try:
-        runs = run_repo.get_calculating_run()
+        candidates = run_repo.get_calculating_runs()
 
-        for run in runs:
+        for candidate in candidates:
             now = datetime.now(UTC)
-            max_wait = run.last_enqueued_at + timedelta(
+            max_wait = candidate.last_enqueued_at + timedelta(
                 hours=SETTINGS.RUN_MAX_QUEUE_WAIT
             )
 
-            if not redis_repo.get_key_sync(f"ping:{run.id}") and now > max_wait:
+            if redis_repo.get_key_sync(f"ping:{candidate.id}") or now <= max_wait:
+                continue
+
+            # each run is locked and updated under its own org, one transaction
+            # per run so a commit never releases another run's lock
+            run_repo.set_org_id_sync(candidate.organization_id)
+            run = run_repo.lock_calculating_run(
+                candidate.id, candidate.organization_id
+            )
+
+            if run:
                 run.last_enqueued_at = now
                 session.commit()
 
