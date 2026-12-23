@@ -333,8 +333,9 @@ class ExceptionHandler:
                 detail={
                     "status": "error",
                     "message": (
-                        "A payroll run already exists for this period. "
-                        "Cancel it before starting a new one."
+                        "A payroll run already exists for this period. A draft "
+                        "run can be cancelled to start over; an approved or paid "
+                        "run cannot."
                     ),
                 },
             ),

@@ -132,14 +132,14 @@ class PayrollRunService:
         self._participant_service = RunParticipantService(participant_repo)
 
     async def run_payload(self, org_id: UUID, run_id: UUID):
-        period = datetime.now(ZoneInfo(SETTINGS.DEFAULT_TIMEZONE)).date()
+        today = datetime.now(ZoneInfo(SETTINGS.DEFAULT_TIMEZONE)).date()
         return PayrollRunInDb(
             id=run_id,
             organization_id=org_id,
-            period=period,
+            period=today.replace(day=1),
             statutory_rule_id=(
                 await self._statutory_service.get_active_statutory_rule(
-                    period.replace(day=1)
+                    today.replace(day=1)
                 )
             ),
             last_enqueued_at=datetime.now(UTC),

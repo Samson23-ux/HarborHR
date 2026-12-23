@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     UUID,
+    CheckConstraint,
     Date,
     DateTime,
     Enum,
@@ -64,6 +65,9 @@ class PayrollRun(Base):
 
     __table_args__ = (
         PrimaryKeyConstraint("id", name="payroll_run_pk"),
+        CheckConstraint(
+            text("extract(day FROM period) = 1"), name="payroll_run_period_day_ck"
+        ),
         Index(
             "idx_payroll_run_period",
             "organization_id",
