@@ -191,8 +191,8 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
         )
 
     @staticmethod
-    def _task_adjustment_subquery(run_id, **filters):
-        adjustment_object = task_adjustment_json(run_id)
+    def _task_adjustment_subquery(**filters):
+        adjustment_object = task_adjustment_json()
         adjustments_sq = (
             select(
                 Adjustment.employee_id.label("employee_id"),
@@ -262,7 +262,7 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
         return res.all()
 
     def sync_get_run_with_details(self, **filters):
-        adjustment_subquery = self._task_adjustment_subquery(filters["id"], **filters)
+        adjustment_subquery = self._task_adjustment_subquery(**filters)
 
         run_one_off_subquery = (
             select(

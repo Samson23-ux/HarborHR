@@ -30,13 +30,13 @@ API_ADJUSTMENT_JSON = {
     "created_at": Adjustment.created_at,
 }
 
-def task_adjustment_json(run_id):
+def task_adjustment_json():
     return {
         "adjustment_id": Adjustment.id,
         "adjustment_type": Adjustment.adjustment_type,
         "component_type": Adjustment.component_type,
         "amount": cast(Adjustment.amount, String),
-        "corrects_run_id": run_id,
+        "corrects_run_id": Adjustment.payroll_run_id,
     }
 
 
