@@ -25,11 +25,11 @@ async def stream_events(
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
     log_service: RunStateLogServiceDep,
-    x_last_event_id: Annotated[UUID | None, Header()] = None,
+    last_event_id: Annotated[UUID | None, Header()] = None,
 ):
     return StreamingResponse(
         content=event_bus.event_generator(
-            request, curr_user, x_last_event_id, log_service
+            request, curr_user, last_event_id, log_service
         ),
         media_type="text/event-stream",
     )

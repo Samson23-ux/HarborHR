@@ -139,6 +139,6 @@ class RunStateLogService:
             )
             raise ServerError() from exc
 
-    def get_state_logs(self, last_event_id: UUID, **filters) -> Sequence[RunStateLog]:
-        self._repo.set_org_id_sync(filters.get("organization_id"))
-        return self._repo.get_run_state_logs(last_event_id, **filters)
+    async def get_state_logs(self, last_event_id: UUID, **filters) -> Sequence[RunStateLog]:
+        await self._repo.set_org_id_async(filters.get("organization_id"))
+        return await self._repo.get_run_state_logs(last_event_id, **filters)

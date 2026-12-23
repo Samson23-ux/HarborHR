@@ -1,4 +1,3 @@
-import asyncio
 import json
 from collections.abc import AsyncIterator
 from uuid import UUID
@@ -87,7 +86,6 @@ class EventBus:
             sentry_logger.error(f"Error while unsubscribing: {channel}")
 
     async def get_message(self):
-        return await asyncio.wait_for(
-            self.pubsub.get_message(ignore_subscribe_messages=True),
-            timeout=IDLE_TIMEOUT,
+        return await self.pubsub.get_message(
+            ignore_subscribe_messages=True, timeout=IDLE_TIMEOUT
         )

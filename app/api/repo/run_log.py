@@ -51,7 +51,7 @@ class RunStateLogRepository(BaseRepository[LogBase, RunStateLog]):
     def _parse_cursor_value(self, val, sort_type):
         return super()._parse_cursor_value(val, sort_type)
 
-    def get_run_state_logs(
+    async def get_run_state_logs(
         self, last_event_id: UUID, **filters
     ) -> Sequence[RunStateLog]:
         stmt = (
@@ -62,7 +62,9 @@ class RunStateLogRepository(BaseRepository[LogBase, RunStateLog]):
                 self.model.id > last_event_id,
             )
             .options(joinedload(self.model.payroll_run))
+            # uuid7 ids sort by creation time, so missed events replay in order
+            .order_by(self.model.id)
         )
 
-        res = self.sync_session.execute(stmt)
+        res = await self.async_session.execute(stmt)
         return res.scalars().unique().all()

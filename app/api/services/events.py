@@ -13,7 +13,6 @@ from app.api.schemas.user import CachedUser
 from app.api.services.event_bus import EventBus
 from app.api.services.log import RunStateLogService
 from app.core.enum import ComputationStatus, EventType
-from app.core.exceptions import ServerError
 
 RETRY_SSE = 3000
 EVENT_MAPPING = {
@@ -47,10 +46,10 @@ class EventService:
         if not last_event_id:
             return
 
-        logs = log_service.get_state_logs(last_event_id, organization_id=org_id)
+        logs = await log_service.get_state_logs(last_event_id, organization_id=org_id)
 
         for log in logs:
-            computation_status = log.payroll_run.computation_status
+            computation_status = log.current_value
             payload = PayrollRunResponse.model_validate(log.payroll_run).model_dump(
                 mode="json"
             )
@@ -89,6 +88,7 @@ class EventService:
                 if await request.is_disconnected():
                     break
 
+                message = None
                 message = await self.event_bus.get_message()
 
                 if message:
@@ -102,15 +102,11 @@ class EventService:
                         continue
                 else:
                     yield ": ping \n\n"
-        except asyncio.TimeoutError:  # noqa: UP041
-            yield ": ping \n\n"
         except asyncio.CancelledError:
             sentry_logger.info(f"Subscription cancelled for channel: {channel}")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             sentry_sdk.capture_exception(exc)
-            sentry_logger.error("Error occured while listening for event")
-
-            raise ServerError() from exc
+            sentry_logger.error("Error occurred while listening for event")
         finally:
             await self.event_bus.unsubscribe(channel)
             await self.event_bus.close_pubsub()
