@@ -280,6 +280,13 @@ class AdjustmentRunNotFinalError(AppException):
         self.details = {"run_status": str(run_status)}
 
 
+class AdjustmentEmployeeNotInRunError(AppException):
+    """An adjustment corrects a payslip, so the employee must have one in the run"""
+
+    def __init__(self):
+        super().__init__(ErrorCode.ADJUSTMENT_EMPLOYEE_NOT_IN_RUN)
+
+
 class NegativeNetPayError(AppException):
     """One or more employees in the payroll run have a negative net pay"""
 

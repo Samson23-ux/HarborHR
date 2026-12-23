@@ -113,6 +113,20 @@ class PayslipRepository(BaseRepository[PayslipBase, Payslip]):
         res = await self.async_session.execute(stmt)
         return res.unique().scalar_one_or_none()
 
+    async def has_payslip(
+        self, payroll_run_id: UUID, employee_id: UUID, organization_id: UUID
+    ) -> bool:
+        res = await self.async_session.execute(
+            select(self.model.id)
+            .where(
+                self.model.payroll_run_id == payroll_run_id,
+                self.model.employee_id == employee_id,
+                self.model.organization_id == organization_id,
+            )
+            .limit(1)
+        )
+        return res.scalar() is not None
+
     def create_payslips(self, slips: list[dict]):
         self.sync_session.execute(insert(self.model), slips)
 

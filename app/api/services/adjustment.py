@@ -8,6 +8,7 @@ import sentry_sdk.logger as sentry_logger
 
 from app.api.models.user import User
 from app.api.repo.adjustment import AdjustmentRepository
+from app.api.repo.payslip import PayslipRepository
 from app.api.schemas.adjustment import (
     AdjustmentCreate,
     AdjustmentInDb,
@@ -18,6 +19,7 @@ from app.api.schemas.log import AdjustmentLogInDb
 from app.api.schemas.user import CachedUser
 from app.core.enum import AdjustmentStatus, AppLog, PayrollRunStatus
 from app.core.exceptions import (
+    AdjustmentEmployeeNotInRunError,
     AdjustmentRunNotFinalError,
     ApproverNotEligibleError,
     EntityExistsError,
@@ -87,6 +89,21 @@ class AdjustmentService:
                 )
                 raise AdjustmentRunNotFinalError(run_status=run.run_status)
 
+            # same session, so the lookup runs in this transaction and tenant
+            payslip_repo = PayslipRepository(
+                async_session=self._adjustment_repo.async_session
+            )
+            if not await payslip_repo.has_payslip(
+                adjustment_create.payroll_run_id, adjustment_create.employee_id, org_id
+            ):
+                sentry_logger.warning(
+                    "Employee {employee_id} has no payslip in run {run_id}",
+                    employee_id=adjustment_create.employee_id,
+                    run_id=adjustment_create.payroll_run_id,
+                    details={"org_id": org_id},
+                )
+                raise AdjustmentEmployeeNotInRunError()
+
             adjustment = await self._adjustment_repo.create_adjustment(
                 AdjustmentInDb(
                     id=uuid7(),
@@ -131,7 +148,12 @@ class AdjustmentService:
                 details={"org_id": org_id},
             )
             return adjustment_response
-        except NotFoundError, EntityExistsError, AdjustmentRunNotFinalError:
+        except (
+            NotFoundError,
+            EntityExistsError,
+            AdjustmentRunNotFinalError,
+            AdjustmentEmployeeNotInRunError,
+        ):
             raise
         except Exception as exc:
             await self._adjustment_repo.rollback()
