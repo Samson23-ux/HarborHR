@@ -1,6 +1,6 @@
 import asyncio
 from contextvars import ContextVar
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 from uuid import uuid4, uuid7
@@ -48,6 +48,18 @@ from test.conftest import (
 SETTINGS = get_settings()
 TODAY = datetime.now(ZoneInfo(SETTINGS.DEFAULT_TIMEZONE)).date()
 
+def _run_period(days_back: int = 0) -> date:
+    """Runs are monthly: the first of the month, `days_back` days ago rounded up
+    to whole months, so 0 is this month and 1, 31 or 32 the month before"""
+    months_back = -(-days_back // 31)
+    year, month = divmod(TODAY.year * 12 + TODAY.month - 1 - months_back, 12)
+    return date(year, month + 1, 1)
+
+
+# a rule dated the day before this month starts is in force for this month's run
+RULE_EFFECTIVE_FROM = _run_period() - timedelta(days=1)
+
+
 _CURRENT_SESSION: ContextVar = ContextVar("current_session")
 
 
@@ -69,14 +81,14 @@ async def _add_run_to_db(
 ) -> dict:
     if rule_id is None:
         rule = await add_statutory_rule_to_db(
-            session_maker, user["id"], TODAY - timedelta(days=1)
+            session_maker, user["id"], RULE_EFFECTIVE_FROM
         )
         rule_id = rule["id"]
 
     run = {
         "id": uuid7(),
         "organization_id": user["organization_id"],
-        "period": TODAY,
+        "period": _run_period(),
         "statutory_rule_id": rule_id,
         "run_status": PayrollRunStatus.DRAFT,
         "computation_status": ComputationStatus.CALCULATED,
@@ -210,7 +222,7 @@ class TestStartRun:
         user = await admin_user(uuid7())
         employee = await add_employee_to_db(session_maker, user["organization_id"])
         await add_statutory_rule_to_db(
-            session_maker, user["id"], TODAY - timedelta(days=1)
+            session_maker, user["id"], RULE_EFFECTIVE_FROM
         )
 
         res = await async_client.post(
@@ -260,7 +272,7 @@ class TestStartRun:
     ):
         user = await admin_user(uuid7())
         await add_statutory_rule_to_db(
-            session_maker, user["id"], TODAY - timedelta(days=1)
+            session_maker, user["id"], RULE_EFFECTIVE_FROM
         )
         headers = {
             **_headers("replay-key"),
@@ -294,13 +306,13 @@ class TestStartRun:
     ):
         user = await admin_user(uuid7())
         rule = await add_statutory_rule_to_db(
-            session_maker, user["id"], TODAY - timedelta(days=1)
+            session_maker, user["id"], RULE_EFFECTIVE_FROM
         )
         await _add_run_to_db(
             session_maker,
             user,
             rule_id=rule["id"],
-            period=TODAY - timedelta(days=1),
+            period=_run_period(1),
         )
 
         res = await async_client.post(
@@ -326,7 +338,7 @@ class TestStartRun:
     ):
         user = await admin_user(uuid7())
         rule = await add_statutory_rule_to_db(
-            session_maker, user["id"], TODAY - timedelta(days=1)
+            session_maker, user["id"], RULE_EFFECTIVE_FROM
         )
         await _add_run_to_db(session_maker, user, rule_id=rule["id"])
 
@@ -353,7 +365,7 @@ class TestStartRun:
     ):
         user = await admin_user(uuid7())
         await add_statutory_rule_to_db(
-            session_maker, user["id"], TODAY - timedelta(days=1)
+            session_maker, user["id"], RULE_EFFECTIVE_FROM
         )
 
         res = await async_client.post(
@@ -408,7 +420,7 @@ class TestIdempotency:
         user = await admin_user(uuid7())
         employee = await add_employee_to_db(session_maker, user["organization_id"])
         await add_statutory_rule_to_db(
-            session_maker, user["id"], TODAY - timedelta(days=1)
+            session_maker, user["id"], RULE_EFFECTIVE_FROM
         )
         key = uuid4().hex
         auth = await _login_user(async_client, user)
@@ -458,7 +470,7 @@ class TestIdempotency:
             await add_statutory_rule_to_db(
                 seed_maker,
                 user["id"],
-                TODAY - timedelta(days=1),
+                RULE_EFFECTIVE_FROM,
                 version=int(uuid4().int % 1_000_000) + 1,
             )
         finally:
@@ -654,7 +666,7 @@ class TestRecalculateRun:
     ):
         user = await admin_user(uuid7())
         rule = await add_statutory_rule_to_db(
-            session_maker, user["id"], TODAY - timedelta(days=1)
+            session_maker, user["id"], RULE_EFFECTIVE_FROM
         )
         run = await _add_run_to_db(session_maker, user, rule_id=rule["id"])
         employee = await add_employee_to_db(session_maker, user["organization_id"])
@@ -899,7 +911,7 @@ class TestRunTransitions:
             session_maker,
             user,
             rule_id=run["statutory_rule_id"],
-            period=TODAY - timedelta(days=1),
+            period=_run_period(1),
             run_status=PayrollRunStatus.APPROVED,
         )
         adjustment = await _add_adjustment_to_db(
@@ -963,7 +975,7 @@ class TestRunTransitions:
             session_maker,
             user,
             rule_id=run["statutory_rule_id"],
-            period=TODAY - timedelta(days=1),
+            period=_run_period(1),
             run_status=PayrollRunStatus.APPROVED,
         )
         await _add_adjustment_to_db(
@@ -1245,7 +1257,7 @@ class TestRunSummaries:
     ):
         user = await admin_user(uuid7())
         rule = await add_statutory_rule_to_db(
-            session_maker, user["id"], TODAY - timedelta(days=1)
+            session_maker, user["id"], RULE_EFFECTIVE_FROM
         )
         approved = await _add_run_to_db(
             session_maker,
@@ -1258,7 +1270,7 @@ class TestRunSummaries:
             session_maker,
             user,
             rule_id=rule["id"],
-            period=TODAY - timedelta(days=31),
+            period=_run_period(31),
             run_status=PayrollRunStatus.PAID,
             run_summary=_summary_payload(total_payslips=3, total_net="2886.00"),
         )
@@ -1266,7 +1278,7 @@ class TestRunSummaries:
             session_maker,
             user,
             rule_id=rule["id"],
-            period=TODAY - timedelta(days=62),
+            period=_run_period(62),
             run_status=PayrollRunStatus.DRAFT,
         )
 
@@ -1280,7 +1292,7 @@ class TestRunSummaries:
         assert {d["run_id"] for d in data} == {str(approved["id"]), str(paid["id"])}
 
         approved_item = next(d for d in data if d["run_id"] == str(approved["id"]))
-        assert approved_item["period"] == TODAY.isoformat()
+        assert approved_item["period"] == _run_period().isoformat()
         assert approved_item["run_status"] == PayrollRunStatus.APPROVED
         assert approved_item["total_payslips"] == 2
         assert approved_item["total_net"] == "1924.00"
@@ -1298,7 +1310,7 @@ class TestRunSummaries:
     ):
         user = await admin_user(uuid7())
         rule = await add_statutory_rule_to_db(
-            session_maker, user["id"], TODAY - timedelta(days=1)
+            session_maker, user["id"], RULE_EFFECTIVE_FROM
         )
         await _add_run_to_db(
             session_maker,
@@ -1311,7 +1323,7 @@ class TestRunSummaries:
             session_maker,
             user,
             rule_id=rule["id"],
-            period=TODAY - timedelta(days=31),
+            period=_run_period(31),
             run_status=PayrollRunStatus.PAID,
             run_summary=_summary_payload(),
         )
@@ -1352,7 +1364,7 @@ class TestRunSummaries:
     ):
         user = await admin_user(uuid7())
         rule = await add_statutory_rule_to_db(
-            session_maker, user["id"], TODAY - timedelta(days=1)
+            session_maker, user["id"], RULE_EFFECTIVE_FROM
         )
         created_ids = set()
         for offset in (0, 31, 62):
@@ -1360,7 +1372,7 @@ class TestRunSummaries:
                 session_maker,
                 user,
                 rule_id=rule["id"],
-                period=TODAY - timedelta(days=offset),
+                period=_run_period(offset),
                 run_summary=_summary_payload(),
             )
             created_ids.add(str(run["id"]))
@@ -1403,7 +1415,7 @@ class TestRunRemittance:
         assert res.status_code == 200
         data = res.json()["data"]
         assert data["run_id"] == str(run["id"])
-        assert data["period"] == TODAY.isoformat()
+        assert data["period"] == _run_period().isoformat()
         assert data["run_status"] == PayrollRunStatus.DRAFT
         assert data["statutory_rule_id"] == str(run["statutory_rule_id"])
         assert data["payslip_count"] == 2
@@ -1484,7 +1496,7 @@ class TestRunRemittances:
     ):
         user = await admin_user(uuid7())
         rule = await add_statutory_rule_to_db(
-            session_maker, user["id"], TODAY - timedelta(days=1)
+            session_maker, user["id"], RULE_EFFECTIVE_FROM
         )
         approved = await _add_run_to_db(
             session_maker,
@@ -1497,7 +1509,7 @@ class TestRunRemittances:
             session_maker,
             user,
             rule_id=rule["id"],
-            period=TODAY - timedelta(days=31),
+            period=_run_period(31),
             run_status=PayrollRunStatus.PAID,
             run_summary=_summary_payload(
                 total_payslips=3,
@@ -1510,7 +1522,7 @@ class TestRunRemittances:
             session_maker,
             user,
             rule_id=rule["id"],
-            period=TODAY - timedelta(days=62),
+            period=_run_period(62),
             run_status=PayrollRunStatus.DRAFT,
         )
 
@@ -1541,7 +1553,7 @@ class TestRunRemittances:
     ):
         user = await admin_user(uuid7())
         rule = await add_statutory_rule_to_db(
-            session_maker, user["id"], TODAY - timedelta(days=1)
+            session_maker, user["id"], RULE_EFFECTIVE_FROM
         )
         await _add_run_to_db(
             session_maker,
@@ -1554,7 +1566,7 @@ class TestRunRemittances:
             session_maker,
             user,
             rule_id=rule["id"],
-            period=TODAY - timedelta(days=31),
+            period=_run_period(31),
             run_status=PayrollRunStatus.PAID,
             run_summary=_summary_payload(),
         )
@@ -1595,7 +1607,7 @@ class TestRunRemittances:
     ):
         user = await admin_user(uuid7())
         rule = await add_statutory_rule_to_db(
-            session_maker, user["id"], TODAY - timedelta(days=1)
+            session_maker, user["id"], RULE_EFFECTIVE_FROM
         )
         created_ids = set()
         for offset in (0, 31, 62):
@@ -1603,7 +1615,7 @@ class TestRunRemittances:
                 session_maker,
                 user,
                 rule_id=rule["id"],
-                period=TODAY - timedelta(days=offset),
+                period=_run_period(offset),
                 run_summary=_summary_payload(),
             )
             created_ids.add(str(run["id"]))

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4, uuid7
 from zoneinfo import ZoneInfo
@@ -24,6 +24,18 @@ from test.conftest import (
 SETTINGS = get_settings()
 TODAY = datetime.now(ZoneInfo(SETTINGS.DEFAULT_TIMEZONE)).date()
 
+def _run_period(days_back: int = 0) -> date:
+    """Runs are monthly: the first of the month, `days_back` days ago rounded up
+    to whole months, so 0 is this month and 1, 31 or 32 the month before"""
+    months_back = -(-days_back // 31)
+    year, month = divmod(TODAY.year * 12 + TODAY.month - 1 - months_back, 12)
+    return date(year, month + 1, 1)
+
+
+# a rule dated the day before this month starts is in force for this month's run
+RULE_EFFECTIVE_FROM = _run_period() - timedelta(days=1)
+
+
 
 async def _add_run_to_db(
     session_maker: async_sessionmaker,
@@ -33,13 +45,13 @@ async def _add_run_to_db(
     rule = await add_statutory_rule_to_db(
         session_maker,
         user["id"],
-        TODAY - timedelta(days=1),
+        RULE_EFFECTIVE_FROM,
         version=int(uuid4().int % 1_000_000) + 1,
     )
     run = {
         "id": uuid7(),
         "organization_id": user["organization_id"],
-        "period": TODAY,
+        "period": _run_period(),
         "statutory_rule_id": rule["id"],
         "run_status": PayrollRunStatus.APPROVED,
         "computation_status": ComputationStatus.CALCULATED,
@@ -165,7 +177,7 @@ class TestGetOwnPayslips:
         paid_run = await _add_run_to_db(
             session_maker,
             user,
-            period=TODAY - timedelta(days=31),
+            period=_run_period(31),
             run_status=PayrollRunStatus.PAID,
         )
         paid, _ = await _add_payslip_to_db(session_maker, paid_run, employee, pay, segments=1)
@@ -173,7 +185,7 @@ class TestGetOwnPayslips:
         draft_run = await _add_run_to_db(
             session_maker,
             user,
-            period=TODAY - timedelta(days=62),
+            period=_run_period(62),
             run_status=PayrollRunStatus.DRAFT,
         )
         await _add_payslip_to_db(session_maker, draft_run, employee, pay)
@@ -255,7 +267,7 @@ class TestGetOwnPayslips:
             run = await _add_run_to_db(
                 session_maker,
                 user,
-                period=TODAY - timedelta(days=offset),
+                period=_run_period(offset),
                 run_status=PayrollRunStatus.PAID,
             )
             payslip, _ = await _add_payslip_to_db(session_maker, run, employee, pay)

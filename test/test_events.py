@@ -16,16 +16,20 @@ from app.api.services.event_bus import (
 )
 from app.api.services.events import RETRY_SSE, EventService
 from app.core.enum import ComputationStatus, ErrorCode, EventType, PayrollRunStatus
-from app.core.exceptions import ServerError
 from app.deps import get_event_service, get_log_state_service
 from app.main import app
 from test.conftest import _login_user, add_user
 
 
 class FakeEventBus:
-    def __init__(self, messages=None, error=None):
+    """Mirrors redis pubsub: get_message returns None when nothing arrives within
+    the idle timeout (one ping each). After `idle_polls` of those it raises
+    CancelledError, which the stream treats as the client going away"""
+
+    def __init__(self, messages=None, error=None, idle_polls=1):
         self.messages = list(messages or [])
         self.error = error
+        self.idle_polls = idle_polls
         self.set_pubsub_calls = 0
         self.subscribed = []
         self.unsubscribed = []
@@ -48,7 +52,10 @@ class FakeEventBus:
             raise self.error
         if self.messages:
             return self.messages.pop(0)
-        raise asyncio.TimeoutError  # noqa: UP041
+        if self.idle_polls > 0:
+            self.idle_polls -= 1
+            return None
+        raise asyncio.CancelledError
 
 
 class FakeRequest:
@@ -68,7 +75,7 @@ class FakeLogService:
         self.logs = logs or []
         self.calls = []
 
-    def get_state_logs(self, last_event_id, **filters):
+    async def get_state_logs(self, last_event_id, **filters):
         self.calls.append((last_event_id, filters))
         return self.logs
 
@@ -104,8 +111,13 @@ def _payroll_run(org_id, **overrides):
     return SimpleNamespace(**run)
 
 
-def _log_entry(log_id, payroll_run):
-    return SimpleNamespace(id=log_id, payroll_run=payroll_run)
+def _log_entry(
+    log_id, payroll_run, current_value: ComputationStatus = ComputationStatus.CALCULATED
+):
+    """replay reports the status the log recorded, not the run's current one"""
+    return SimpleNamespace(
+        id=log_id, payroll_run=payroll_run, current_value=current_value
+    )
 
 
 def _user(org_id):
@@ -278,13 +290,15 @@ class TestEventGenerator:
         bus = FakeEventBus(error=RuntimeError("boom"))
         service = EventService(event_bus=bus)
 
-        with pytest.raises(ServerError):
-            await _collect(
-                service.event_generator(
-                    FakeRequest(), _user(org_id), None, FakeLogService()
-                )
+        # the response has already started, so the error is logged and the stream
+        # ends instead of raising; the client reconnects with Last-Event-ID
+        chunks = await _collect(
+            service.event_generator(
+                FakeRequest(), _user(org_id), None, FakeLogService()
             )
+        )
 
+        assert chunks == []
         assert bus.unsubscribed == [f"events:{org_id}"]
         assert bus.closed == 1
 
@@ -443,7 +457,7 @@ class TestStreamEventsEndpoint:
         )
 
         headers = await _login_user(async_client, user)
-        headers["X-Last-Event-Id"] = str(log_id)
+        headers["Last-Event-ID"] = str(log_id)
 
         async with async_client.stream("GET", "/events", headers=headers) as res:
             messages = []

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4, uuid7
 from zoneinfo import ZoneInfo
@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.api.models.adjustment import Adjustment
 from app.api.models.employee import Employee
 from app.api.models.payroll_run import PayrollRun
+from app.api.models.payslip import Payslip
 from app.core.config import get_settings
 from app.core.enum import (
     AdjustmentComponent,
@@ -31,6 +32,18 @@ from test.conftest import (
 SETTINGS = get_settings()
 TODAY = datetime.now(ZoneInfo(SETTINGS.DEFAULT_TIMEZONE)).date()
 
+def _run_period(days_back: int = 0) -> date:
+    """Runs are monthly: the first of the month, `days_back` days ago rounded up
+    to whole months, so 0 is this month and 1, 31 or 32 the month before"""
+    months_back = -(-days_back // 31)
+    year, month = divmod(TODAY.year * 12 + TODAY.month - 1 - months_back, 12)
+    return date(year, month + 1, 1)
+
+
+# a rule dated the day before this month starts is in force for this month's run
+RULE_EFFECTIVE_FROM = _run_period() - timedelta(days=1)
+
+
 
 async def _add_run_to_db(
     session_maker: async_sessionmaker,
@@ -40,13 +53,13 @@ async def _add_run_to_db(
     rule = await add_statutory_rule_to_db(
         session_maker,
         user["id"],
-        TODAY - timedelta(days=1),
+        RULE_EFFECTIVE_FROM,
         version=int(uuid4().int % 1_000_000) + 1,
     )
     run = {
         "id": uuid7(),
         "organization_id": user["organization_id"],
-        "period": TODAY,
+        "period": _run_period(),
         "statutory_rule_id": rule["id"],
         "run_status": PayrollRunStatus.APPROVED,
         "computation_status": ComputationStatus.CALCULATED,
@@ -90,6 +103,28 @@ async def _add_adjustment_to_db(
     return adjustment
 
 
+async def _add_payslip_to_db(
+    session_maker: async_sessionmaker, run: dict, employee: dict
+) -> None:
+    """an adjustment corrects a payslip, so the employee must have one in the run"""
+    async with session_maker() as session:
+        session.add(
+            Payslip(
+                id=uuid7(),
+                organization_id=run["organization_id"],
+                payroll_run_id=run["id"],
+                employee_id=employee["id"],
+                gross=Decimal("1150.00"),
+                pensionable_pay=Decimal("1100.00"),
+                employee_pension=Decimal("88.00"),
+                employer_pension=Decimal("110.00"),
+                monthly_paye=Decimal("100.00"),
+                net_pay=Decimal("962.00"),
+            )
+        )
+        await session.commit()
+
+
 def _payload(employee: dict, run: dict, **overrides) -> dict:
     payload = {
         "employee_id": str(employee["id"]),
@@ -114,6 +149,7 @@ async def _arrange(
     )
     employee = await add_employee_to_db(session_maker, user["organization_id"])
     run = await _add_run_to_db(session_maker, user)
+    await _add_payslip_to_db(session_maker, run, employee)
     return user, employee, run
 
 
@@ -160,6 +196,25 @@ class TestCreateAdjustment:
         assert adjustment is not None
 
     @pytest.mark.asyncio
+    async def test_create_adjustment_requires_payslip_in_run(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+    ):
+        """an employee who was not paid in the run has nothing to correct"""
+        user, _, run = await _arrange(session_maker)
+        unpaid = await add_employee_to_db(session_maker, user["organization_id"])
+
+        res = await async_client.post(
+            "/adjustments",
+            headers=await _login_user(async_client, user),
+            json=_payload(unpaid, run),
+        )
+
+        assert res.status_code == 422
+        assert res.json()["error"]["code"] == ErrorCode.ADJUSTMENT_EMPLOYEE_NOT_IN_RUN
+
+    @pytest.mark.asyncio
     async def test_create_adjustment_forbidden_for_staff(
         self,
         async_client: httpx.AsyncClient,
@@ -187,7 +242,7 @@ class TestCreateAdjustment:
             session_maker,
             user,
             run_status=PayrollRunStatus.DRAFT,
-            period=TODAY - timedelta(days=1),
+            period=_run_period(1),
         )
 
         res = await async_client.post(

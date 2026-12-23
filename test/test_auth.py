@@ -31,6 +31,8 @@ SETTINGS = get_settings()
 TEST_GOOGLE_PROFILE = {
     "sub": "randomfakeid",
     "email": "user@example.com",
+    # sign-in only links accounts by email when google has verified it
+    "email_verified": True,
 }
 
 REFRESH_TOKEN_PAYLOAD = {
@@ -77,6 +79,9 @@ def get_security_mock():
     security.prepare_tokens = AsyncMock(
         return_value=(access_token, REFRESH_TOKEN_PAYLOAD)
     )
+    # the google sign-in code is an hmac stored in the session, so it must be a
+    # real string; the hash has no side effects
+    security.hash_value_256 = Security().hash_value_256
 
     return security
 
@@ -131,9 +136,9 @@ async def _google_sign_in(async_client: httpx.AsyncClient):
 
     url_path: str = "app.api.routers.auth.Request.url_for"
     with patch(url_path, new_callable=AsyncMock) as url_patch:
-        res: httpx.Response = await async_client.post(
+        res: httpx.Response = await async_client.get(
             "/auth/google",
-            json={
+            params={
                 "organization_name": "test_org_name",
                 "organization_country": "NGA",
             },
@@ -156,7 +161,9 @@ class TestSignUpWithEmail:
         assert create_user.status_code == 201
         assert json_res["message"] == (
             "Sign up completed successfully. "
-            "Check your email for verification code and instructions"
+            "Check your email for verification code and instructions. "
+            "If an unverified account already exists for this email, a new "
+            "code has been sent and the details provided were not applied"
         )
 
     @pytest.mark.asyncio
@@ -318,7 +325,7 @@ class TestLogin:
             },
         )
 
-        assert res.status_code == 400
+        assert res.status_code == 401
 
     @pytest.mark.asyncio
     async def test_wrong_email_login(
@@ -335,7 +342,7 @@ class TestLogin:
             },
         )
 
-        assert res.status_code == 400
+        assert res.status_code == 401
 
 
 class TestSignUpWithGoogle:
@@ -656,7 +663,7 @@ class TestDeactivateAccount:
             },
         )
 
-        assert res.status_code == 400
+        assert res.status_code == 401
 
     @pytest.mark.asyncio
     async def test_unauthorized_deactivate_account(
