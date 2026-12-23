@@ -70,7 +70,7 @@ from app.core.exceptions import (
     PayrollRunLockedError,
     PayrollRunNotCalculatedError,
     PayrollRunPeriodConflictError,
-    PayrollRunStateStaleError,
+    PayrollRunStatusError,
     PreviousRunOpenError,
     ServerError,
 )
@@ -921,7 +921,7 @@ class PayrollRunService:
                     status=run.run_status,
                     details={"org_id": org_id},
                 )
-                raise PayrollRunStateStaleError()
+                raise PayrollRunStatusError(run.run_status, PayrollRunStatus.DRAFT)
 
             run.statutory_rule_id = (
                 await self._statutory_service.get_active_statutory_rule(
@@ -999,7 +999,7 @@ class PayrollRunService:
         except (
             IdempotencyKeyReusedError,
             NotFoundError,
-            PayrollRunStateStaleError,
+            PayrollRunStatusError,
         ):
             await self._uow.rollback()
             raise
@@ -1065,7 +1065,7 @@ class PayrollRunService:
                     status=run.run_status,
                     details={"org_id": org_id},
                 )
-                raise PayrollRunStateStaleError()
+                raise PayrollRunStatusError(run.run_status, PayrollRunStatus.IN_REVIEW)
 
             run.run_status = PayrollRunStatus.DRAFT
             run.updated_at = datetime.now(UTC)
@@ -1100,7 +1100,7 @@ class PayrollRunService:
         except (
             IdempotencyKeyReusedError,
             NotFoundError,
-            PayrollRunStateStaleError,
+            PayrollRunStatusError,
         ):
             await self._uow.rollback()
             raise
@@ -1169,7 +1169,7 @@ class PayrollRunService:
                     status=run.run_status,
                     details={"org_id": org_id},
                 )
-                raise PayrollRunStateStaleError()
+                raise PayrollRunStatusError(run.run_status, PayrollRunStatus.DRAFT)
 
             run.run_status = PayrollRunStatus.CANCELLED
             run.updated_at = datetime.now(UTC)
@@ -1204,7 +1204,7 @@ class PayrollRunService:
         except (
             IdempotencyKeyReusedError,
             NotFoundError,
-            PayrollRunStateStaleError,
+            PayrollRunStatusError,
         ):
             await self._uow.rollback()
             raise
@@ -1271,7 +1271,7 @@ class PayrollRunService:
                     status=run.run_status,
                     details={"org_id": org_id},
                 )
-                raise PayrollRunStateStaleError()
+                raise PayrollRunStatusError(run.run_status, PayrollRunStatus.DRAFT)
 
             if run.computation_status != ComputationStatus.CALCULATED:
                 sentry_logger.warning(
@@ -1332,7 +1332,7 @@ class PayrollRunService:
         except (
             IdempotencyKeyReusedError,
             NotFoundError,
-            PayrollRunStateStaleError,
+            PayrollRunStatusError,
             PayrollRunNotCalculatedError,
             NegativeNetPayError,
         ):
@@ -1401,7 +1401,7 @@ class PayrollRunService:
                     status=run.run_status,
                     details={"org_id": org_id},
                 )
-                raise PayrollRunStateStaleError()
+                raise PayrollRunStatusError(run.run_status, PayrollRunStatus.IN_REVIEW)
 
             if await self._participant_service.get_participant(
                 organization_id=org_id, payroll_run_id=run_id, user_id=user_id
@@ -1456,7 +1456,7 @@ class PayrollRunService:
         except (
             IdempotencyKeyReusedError,
             NotFoundError,
-            PayrollRunStateStaleError,
+            PayrollRunStatusError,
             ApproverNotEligibleError,
         ):
             await self._uow.rollback()
@@ -1525,7 +1525,7 @@ class PayrollRunService:
                     status=run.run_status,
                     details={"org_id": org_id},
                 )
-                raise PayrollRunStateStaleError()
+                raise PayrollRunStatusError(run.run_status, PayrollRunStatus.APPROVED)
 
             run.run_status = PayrollRunStatus.PAID
             run.payment_reference = payment_reference
@@ -1561,7 +1561,7 @@ class PayrollRunService:
         except (
             IdempotencyKeyReusedError,
             NotFoundError,
-            PayrollRunStateStaleError,
+            PayrollRunStatusError,
         ):
             await self._uow.rollback()
             raise

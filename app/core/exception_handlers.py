@@ -32,7 +32,7 @@ from app.core.exceptions import (
     PayrollRunLockedError,
     PayrollRunNotCalculatedError,
     PayrollRunPeriodConflictError,
-    PayrollRunStateStaleError,
+    PayrollRunStatusError,
     PreviousRunOpenError,
     RateLimitExceeded,
     ServerError,
@@ -369,14 +369,14 @@ class ExceptionHandler:
         )
 
         self._app.add_exception_handler(
-            exc_class_or_status_code=PayrollRunStateStaleError,
+            exc_class_or_status_code=PayrollRunStatusError,
             handler=create_exception_handler(
                 status_code=409,
                 detail={
                     "status": "error",
                     "message": (
-                        "The payroll run has changed since it was loaded. "
-                        "Refresh and try again."
+                        "The payroll run is {current}; this action requires "
+                        "a {required} run."
                     ),
                 },
             ),

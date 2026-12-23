@@ -704,7 +704,7 @@ class TestRecalculateRun:
         )
 
         assert res.status_code == 409
-        assert res.json()["error"]["code"] == ErrorCode.RUN_STATE_STALE
+        assert res.json()["error"]["code"] == ErrorCode.RUN_INVALID_STATUS
         assert mock_task_event.call_count == 0
 
     @pytest.mark.asyncio
@@ -1000,7 +1000,7 @@ class TestRunTransitions:
         )
 
         assert res.status_code == 409
-        assert res.json()["error"]["code"] == ErrorCode.RUN_STATE_STALE
+        assert res.json()["error"]["code"] == ErrorCode.RUN_INVALID_STATUS
 
     @pytest.mark.asyncio
     async def test_mark_paid(
@@ -1053,7 +1053,7 @@ class TestRunTransitions:
         )
 
         assert res.status_code == 409
-        assert res.json()["error"]["code"] == ErrorCode.RUN_STATE_STALE
+        assert res.json()["error"]["code"] == ErrorCode.RUN_INVALID_STATUS
 
 
 class TestRunParticipants:

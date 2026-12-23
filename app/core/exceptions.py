@@ -254,11 +254,14 @@ class PayrollRunLockedError(AppException):
         super().__init__(ErrorCode.RUN_LOCKED)
 
 
-class PayrollRunStateStaleError(AppException):
-    """The payroll run changed state since it was read by the client"""
+class PayrollRunStatusError(AppException):
+    """The payroll run is not in the status the action requires"""
 
-    def __init__(self):
-        super().__init__(ErrorCode.RUN_STATE_STALE)
+    def __init__(self, current, required):
+        super().__init__(ErrorCode.RUN_INVALID_STATUS)
+        self.current = str(current)
+        self.required = str(required)
+        self.details = {"run_status": self.current, "required_status": self.required}
 
 
 class PayrollRunNotCalculatedError(AppException):
