@@ -29,6 +29,8 @@ from app.api.services.user import UserService
 from app.core.config import get_settings
 from app.core.enum import InviteStatus
 from app.core.exceptions import (
+    EmployeeEmailMissingError,
+    EmployeeStatusError,
     InvalidCursorError,
     InviteExistsError,
     InviteExpiredError,
@@ -60,11 +62,15 @@ class InviteService:
 
         email_repo = self._uow.repo(EmailRepository)
         employee_repo = self._uow.repo(EmployeeRepository)
+        user_repo = self._uow.repo(UserRepository)
         self._invite_repo = self._uow.repo(InviteRepository)
 
         self._email_service = EmailService(email_repo=email_repo)
         self._employee_service = EmployeeService(
             employee_repo=employee_repo, redis_repo=self._redis_repo
+        )
+        self._user_service = UserService(
+            user_repo=user_repo, redis_repo=self._redis_repo
         )
 
     async def _uow_invite_accept(self, uow: UnitOfWorkRepository):
@@ -184,24 +190,52 @@ class InviteService:
 
         user_id: UUID = curr_user.id
         org_id: UUID = curr_user.organization_id
+        employee_id: UUID = invite_create.employee_id
 
         await self._invite_repo.set_org_id_async(org_id)
 
         try:
-            employee: Employee | None = await self._employee_service.get_employee_or_none(
-                id=invite_create.employee_id,
+            employee: (
+                Employee | None
+            ) = await self._employee_service.get_employee_or_none(
+                id=employee_id,
                 organization_id=org_id,
-                is_active=True,
-                email_exists=True,
             )
 
             if not employee:
                 sentry_logger.warning(
                     "Employee not found with id {employee_id}",
-                    employee_id=invite_create.employee_id,
+                    employee_id=employee_id,
                     details={"org_id": org_id},
                 )
                 raise NotFoundError(entity="Employee")
+
+            if not employee.is_active:
+                sentry_logger.warning(
+                    "Employee {employee_id} is inactive",
+                    employee_id=employee_id,
+                    details={"org_id": org_id},
+                )
+                raise EmployeeStatusError(reason="Employee is inactive")
+
+            if not employee.email:
+                sentry_logger.warning(
+                    "Employee {employee_id} has no email for an invite",
+                    employee_id=employee_id,
+                    details={"org_id": org_id},
+                )
+                raise EmployeeEmailMissingError()
+
+            # early check so no email goes out for an invite that cannot be
+            # accepted; link_user re-checks under lock at accept time, since a
+            # signup with this email can still happen while the invite is open
+            if await self._user_service.get_existing_user(employee.email):
+                sentry_logger.warning(
+                    "User exists for employee {employee_id}; invite not created",
+                    employee_id=employee_id,
+                    details={"org_id": org_id},
+                )
+                raise InviteUserExistsError()
 
             token: str = secrets.token_urlsafe(32)
             invite_in_db: InviteInDb = InviteInDb(
@@ -230,7 +264,13 @@ class InviteService:
                 INVITE_EMAIL_SUBJECT, employee.email, token, employee.first_name
             )
             return InviteResponse.model_validate(invite)
-        except InviteExistsError, NotFoundError:
+        except (
+            InviteExistsError,
+            NotFoundError,
+            EmployeeStatusError,
+            EmployeeEmailMissingError,
+            InviteUserExistsError,
+        ):
             raise
         except Exception as exc:
             await self._uow.rollback()
@@ -279,7 +319,6 @@ class InviteService:
         except NotFoundError, InviteUserExistsError, InviteExpiredError:
             raise
         except Exception as exc:
-            print(exc)
             await self._uow.rollback()
 
             sentry_sdk.capture_exception(exc)
@@ -317,7 +356,7 @@ class InviteService:
         except NotFoundError, InviteExpiredError:
             raise
         except Exception as exc:
-            await self._uow.rollback()
+            await self._invite_repo.rollback()
 
             sentry_sdk.capture_exception(exc)
             sentry_logger.error(

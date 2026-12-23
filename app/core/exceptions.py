@@ -201,6 +201,13 @@ class EmployeeStatusError(AppException):
         self.reason = reason
 
 
+class EmployeeEmailMissingError(AppException):
+    """The employee has no email for an action that needs one"""
+
+    def __init__(self):
+        super().__init__(ErrorCode.EMPLOYEE_EMAIL_MISSING)
+
+
 class EmployeePayExistsError(AppException):
     """A pay record with the same effective_from already exists for the employee"""
 

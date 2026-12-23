@@ -3,7 +3,6 @@ from typing import Any
 
 from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import joinedload
 
 from app.api.models.invite import Invite
 from app.api.repo.base import BaseRepository
@@ -73,15 +72,18 @@ class InviteRepository(BaseRepository[InviteInDb, Invite]):
 
     async def get_invite(self, **filters) -> Invite | None:
         filter_conditions = self._get_filters(**filters)
-        stmt = (
-            select(self.model)
-            .where(*filter_conditions)
-            .with_for_update()
-            .options(joinedload(self.model.employee, innerjoin=True))
-        )
+        stmt = select(self.model).where(*filter_conditions).with_for_update()
 
         res = await self.async_session.execute(stmt)
-        return res.unique().scalar()
+        invite: Invite | None = res.scalar()
+
+        if invite:
+            # accept is unauthenticated, so there is no org yet and rls would hide
+            # the employee; take it from the invite matched by its secret token
+            await self.set_org_id_async(invite.organization_id)
+            await self.async_session.refresh(invite, attribute_names=["employee"])
+
+        return invite
 
     async def get_invites(self, list_query: InviteListQuery, **filters) -> dict:
         filter_conditions = self._get_filters(**filters)

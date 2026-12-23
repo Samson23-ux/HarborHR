@@ -90,7 +90,7 @@ async def accept_invite(
     invite_service: InviteServiceDep,
 ):
     await invite_service.accept_invite(invite_accept, uow)
-    return SuccessResponse(message="Invite accpted successfully")
+    return SuccessResponse(message="Invite accepted successfully")
 
 
 @router.patch(

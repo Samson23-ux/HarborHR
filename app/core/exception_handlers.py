@@ -10,6 +10,7 @@ from app.core.exceptions import (
     AuthenticationError,
     AuthorizationError,
     CredentialError,
+    EmployeeEmailMissingError,
     EmployeePayExistsError,
     EmployeePayVoidNotAllowedError,
     EmployeeStatusError,
@@ -218,6 +219,19 @@ class ExceptionHandler:
                     ),
                 },
                 status_code=409,
+            ),
+        )
+
+        self._app.add_exception_handler(
+            exc_class_or_status_code=EmployeeEmailMissingError,
+            handler=create_exception_handler(
+                detail={
+                    "status": "error",
+                    "message": (
+                        "Employee has no email. Add one before sending an invite"
+                    ),
+                },
+                status_code=422,
             ),
         )
 

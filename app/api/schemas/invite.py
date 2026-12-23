@@ -47,7 +47,6 @@ class InviteResponse(InviteBase):
     id: UUID
     employee_id: UUID
     organization_id: UUID
-    hashed_token: str
     created_by: UUID
     status: InviteStatus
     used_at: datetime | None
