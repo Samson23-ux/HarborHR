@@ -129,9 +129,10 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
     async def get_open_run(self, **filters) -> UUID | None:
         filter_conditions = self._get_filters(**filters)
 
+        # periods are the first of their month: an earlier month, not this one
+        this_month = datetime.now(ZoneInfo(SETTINGS.DEFAULT_TIMEZONE)).date()
         stmt = select(self.model.id).where(
-            self.model.period
-            < datetime.now(ZoneInfo(SETTINGS.DEFAULT_TIMEZONE)).date(),
+            self.model.period < this_month.replace(day=1),
             self.model.run_status.in_(
                 [PayrollRunStatus.DRAFT, PayrollRunStatus.IN_REVIEW]
             ),
