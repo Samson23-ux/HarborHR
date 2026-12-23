@@ -21,6 +21,7 @@ RESEND_API_KEY = SETTINGS.RESEND_API_KEY
 @celery_app.task(base=BaseTaskWithFailure, bind=True)
 def send_email(
     self,
+    email_id: str,
     email_subject: str,
     email_message: str,
     recipient_email: str,
@@ -34,7 +35,7 @@ def send_email(
             SENDER_EMAIL, recipient_email, email_subject, email_message, self.request.id
         )
 
-        email: Email | None = email_service.get_processed_email(self.request.id)
+        email: Email | None = email_service.get_processed_email(email_id)
 
         if email:
             email.status = EmailStatus.DELIVERED

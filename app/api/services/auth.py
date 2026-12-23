@@ -197,7 +197,7 @@ class AuthService:
             )
             raise ServerError() from exc
 
-    async def _send_email(
+    async def _prepare_email(
         self,
         otp_service: OtpService,
         email_subject: str,
@@ -205,8 +205,12 @@ class AuthService:
         user_id: UUID,
         otp_purpose: str,
         otp_payload: dict | None = None,
-    ):
+        *,
+        commit: bool = False,
+    ) -> dict:
+        email_id = await self._email_service.create_email(recipient_email, commit)
         payload: dict = {
+            "email_id": str(email_id),
             "email_subject": email_subject,
             "email_message": verification_message(
                 await otp_service.create_otp(user_id, otp_purpose, otp_payload)
@@ -214,7 +218,7 @@ class AuthService:
             "recipient_email": recipient_email,
         }
 
-        await self._email_service.send_email(payload, recipient_email)
+        return payload
 
     async def sign_up_with_email(
         self,
@@ -266,7 +270,7 @@ class AuthService:
             # nothing is written until the google inbox confirms the link; the
             # pending hash lives with the otp and is consumed on verification
             if existing_user and existing_user.is_verified:
-                await self._send_email(
+                payload = await self._prepare_email(
                     otp_service,
                     OtpPurpose.ACCOUNT_LINK,
                     existing_user.google_email,
@@ -274,6 +278,10 @@ class AuthService:
                     OtpPurpose.ACCOUNT_LINK,
                     {"pending_password": hashed_password},
                 )
+
+                await self._uow.commit()
+                await self._email_service.send_email(payload)
+
                 sentry_logger.info(
                     "Account link requested for user {user_id}",
                     user_id=existing_user.id,
@@ -310,18 +318,20 @@ class AuthService:
 
             user_id = existing_user.id if existing_user else user.id
 
-            await self._uow.commit()
-            sentry_logger.info(
-                "Email and password sign-up completed for user {user_id}",
-                user_id=user_id,
-            )
-
-            await self._send_email(
+            payload = await self._prepare_email(
                 otp_service,
                 OtpPurpose.EMAIL_VERIFICATION,
                 signup.email,
                 user_id,
                 OtpPurpose.EMAIL_VERIFICATION,
+            )
+
+            await self._uow.commit()
+            await self._email_service.send_email(payload)
+
+            sentry_logger.info(
+                "Email and password sign-up completed for user {user_id}",
+                user_id=user_id,
             )
         except Exception as exc:
             await self._uow.rollback()
@@ -555,14 +565,16 @@ class AuthService:
             return
 
         try:
-            await self._uow.commit()
-            await self._send_email(
+            payload = await self._prepare_email(
                 otp_service,
                 otp_resend.otp_purpose,
                 otp_resend.email,
                 existing_user.id,
                 otp_resend.otp_purpose,
             )
+
+            await self._uow.commit()
+            await self._email_service.send_email(payload)
 
             sentry_logger.info(
                 "OTP code resent to user {user_id}",
@@ -741,13 +753,15 @@ class AuthService:
         )
 
         if user:
-            await self._send_email(
+            payload = await self._prepare_email(
                 otp_service,
                 OtpPurpose.ACCOUNT_REACTIVATION,
                 user.email,
                 user.id,
                 OtpPurpose.ACCOUNT_REACTIVATION,
+                commit=True,
             )
+            await self._email_service.send_email(payload)
 
             sentry_logger.info(
                 "Reactivation email sent for user {user_id}", user_id=user.id

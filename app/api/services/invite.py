@@ -86,14 +86,18 @@ class InviteService:
     def _hash_token(self, token: str):
         return self._security.hash_value_256(token, SETTINGS.INVITE_TOKEN_SECRET)
 
-    async def _send_email(
+    async def _prepare_email(
         self,
         email_subject: str,
         recipient_email: str,
         token: str,
         employee_name: str,
-    ):
+        *,
+        commit: bool = False,
+    ) -> dict:
+        email_id = await self._email_service.create_email(recipient_email, commit)
         payload: dict = {
+            "email_id": str(email_id),
             "email_subject": email_subject,
             "email_message": invite_message(
                 token, employee_name, SETTINGS.INVITE_EXPIRY
@@ -101,7 +105,7 @@ class InviteService:
             "recipient_email": recipient_email,
         }
 
-        await self._email_service.send_email(payload, recipient_email)
+        return payload
 
     async def get_invites(
         self, curr_user: User | CachedUser, list_query: InviteListQuery
@@ -258,11 +262,16 @@ class InviteService:
 
                 raise InviteExistsError()
 
-            await self._invite_repo.commit()
-
-            await self._send_email(
-                INVITE_EMAIL_SUBJECT, employee.email, token, employee.first_name
+            payload = await self._prepare_email(
+                INVITE_EMAIL_SUBJECT,
+                employee.email,
+                token,
+                employee.first_name,
             )
+
+            await self._invite_repo.commit()
+            await self._email_service.send_email(payload)
+
             return InviteResponse.model_validate(invite)
         except (
             InviteExistsError,

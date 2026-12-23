@@ -16,12 +16,16 @@ class EmailService:
         self._api_key = None
         self._email_repo = email_repo
 
-    async def create_email(self, email_payload: EmailInDB, commit: bool = False):
+    async def create_email(self, recipient_email: str, commit: bool) -> UUID:
         try:
-            self._email_repo.add(entity=email_payload)
+            email_id = uuid7()
+            self._email_repo.add(
+                entity=EmailInDB(id=email_id, processed_email=recipient_email)
+            )
 
             if commit:
                 await self._email_repo.commit()
+            return email_id
         except Exception as exc:
             if commit:
                 await self._email_repo.rollback()
@@ -32,10 +36,7 @@ class EmailService:
             )
             raise ServerError() from exc
 
-    async def send_email(self, payload: dict, recipient_email: str):
-        email_db: EmailInDB = EmailInDB(id=uuid7(), processed_email=recipient_email)
-        await self.create_email(email_db)
-
+    async def send_email(self, payload: dict):
         send_email.apply_async(priority=5, kwargs=payload)
 
     def get_processed_email(self, email_id: UUID) -> Email | None:
