@@ -102,6 +102,18 @@ class PayrollRunCreate(BaseModel):
     employees_one_off_value: list[RunOneOffValueCreate] | None = None
 
 
+class PayrollRunSendBack(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    reason: str = Field(..., min_length=8, max_length=128)
+
+
+class PayrollRunMarkPaid(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    payment_reference: str = Field(..., min_length=1, max_length=128)
+
+
 class PayrollRunInDb(PayrollRunBase):
     pass
 

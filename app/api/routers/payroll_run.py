@@ -1,14 +1,16 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Form, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 
 from app.api.models.user import User
 from app.api.schemas.payroll_run import (
     PayrollRunCreate,
     PayrollRunListQuery,
-    PayrollRunResponse,
+    PayrollRunMarkPaid,
     PayrollRunRemittance,
+    PayrollRunResponse,
+    PayrollRunSendBack,
     PayrollRunSummary,
     PayrollRunSummaryItem,
     RunParticipantListQuery,
@@ -254,7 +256,7 @@ async def start_run(
     uow: UnitOfWorkRepo,
     run_create: PayrollRunCreate,
     run_service: PayrollRunServiceDep,
-    idempotency_key: Annotated[str, Header(...)],
+    idempotency_key: Annotated[str, Header(..., min_length=1)],
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
@@ -279,7 +281,7 @@ async def recalculate_run(
     uow: UnitOfWorkRepo,
     run_create: PayrollRunCreate,
     run_service: PayrollRunServiceDep,
-    idempotency_key: Annotated[str, Header(...)],
+    idempotency_key: Annotated[str, Header(..., min_length=1)],
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
@@ -305,14 +307,14 @@ async def send_back(
     request: Request,
     uow: UnitOfWorkRepo,
     run_service: PayrollRunServiceDep,
-    idempotency_key: Annotated[str, Header(...)],
-    reason: Annotated[str, Form(..., min_length=8, max_length=128)],
+    idempotency_key: Annotated[str, Header(..., min_length=1)],
+    send_back_request: PayrollRunSendBack,
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
 ):
     response = await run_service.send_back_to_draft(
-        request, id, curr_user, reason, idempotency_key, uow
+        request, id, curr_user, send_back_request.reason, idempotency_key, uow
     )
 
     return SuccessResponse(
@@ -332,7 +334,7 @@ async def cancel_run(
     request: Request,
     uow: UnitOfWorkRepo,
     run_service: PayrollRunServiceDep,
-    idempotency_key: Annotated[str, Header(...)],
+    idempotency_key: Annotated[str, Header(..., min_length=1)],
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
@@ -356,7 +358,7 @@ async def submit_run(
     request: Request,
     uow: UnitOfWorkRepo,
     run_service: PayrollRunServiceDep,
-    idempotency_key: Annotated[str, Header(...)],
+    idempotency_key: Annotated[str, Header(..., min_length=1)],
     curr_user: Annotated[
         User | CachedUser, Depends(require_roles([Role.ADMIN, Role.PAYROLL_OFFICER]))
     ],
@@ -380,7 +382,7 @@ async def approve_run(
     request: Request,
     uow: UnitOfWorkRepo,
     run_service: PayrollRunServiceDep,
-    idempotency_key: Annotated[str, Header(...)],
+    idempotency_key: Annotated[str, Header(..., min_length=1)],
     curr_user: Annotated[User | CachedUser, Depends(require_roles([Role.ADMIN]))],
 ):
     response = await run_service.approve_run(
@@ -402,12 +404,17 @@ async def mark_paid(
     request: Request,
     uow: UnitOfWorkRepo,
     run_service: PayrollRunServiceDep,
-    idempotency_key: Annotated[str, Header(...)],
-    payment_reference: Annotated[str, Form(...)],
+    idempotency_key: Annotated[str, Header(..., min_length=1)],
+    mark_paid_request: PayrollRunMarkPaid,
     curr_user: Annotated[User | CachedUser, Depends(require_roles([Role.ADMIN]))],
 ):
     response = await run_service.mark_paid(
-        request, id, curr_user, payment_reference, idempotency_key, uow
+        request,
+        id,
+        curr_user,
+        mark_paid_request.payment_reference,
+        idempotency_key,
+        uow,
     )
 
     return SuccessResponse(

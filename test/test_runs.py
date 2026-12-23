@@ -793,7 +793,7 @@ class TestRunTransitions:
                 **_headers(),
                 **await _login_user(async_client, user),
             },
-            data={"reason": "Numbers need review"},
+            json={"reason": "Numbers need review"},
         )
 
         assert res.status_code == 200
@@ -1020,7 +1020,7 @@ class TestRunTransitions:
                 **_headers(),
                 **await _login_user(async_client, user),
             },
-            data={"payment_reference": "PAY-2026-0001"},
+            json={"payment_reference": "PAY-2026-0001"},
         )
 
         assert res.status_code == 200
@@ -1049,7 +1049,7 @@ class TestRunTransitions:
                 **_headers(),
                 **await _login_user(async_client, user),
             },
-            data={"payment_reference": "PAY-2026-0001"},
+            json={"payment_reference": "PAY-2026-0001"},
         )
 
         assert res.status_code == 409
