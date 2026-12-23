@@ -816,7 +816,7 @@ class PayrollRunService:
                 run_id,
                 user_id,
                 f"Payroll run started for period {run_in_db.period}",
-                PayrollRunStatus.DRAFT,
+                current_value=PayrollRunStatus.DRAFT,
             )
 
             if one_off_values:
@@ -958,8 +958,8 @@ class PayrollRunService:
                 run_id,
                 user_id,
                 f"Payroll run recalculated for period {run.period}",
-                PayrollRunStatus.DRAFT,
-                PayrollRunStatus.DRAFT,
+                previous_value=PayrollRunStatus.DRAFT,
+                current_value=PayrollRunStatus.DRAFT,
             )
 
             if one_off_values:
@@ -1080,8 +1080,8 @@ class PayrollRunService:
                 run_id,
                 user_id,
                 reason,
-                PayrollRunStatus.IN_REVIEW,
-                PayrollRunStatus.DRAFT,
+                previous_value=PayrollRunStatus.IN_REVIEW,
+                current_value=PayrollRunStatus.DRAFT,
             )
 
             sentry_logger.info(
@@ -1184,8 +1184,8 @@ class PayrollRunService:
                 run_id,
                 user_id,
                 f"Payroll run cancelled for period {run.period}",
-                PayrollRunStatus.DRAFT,
-                PayrollRunStatus.CANCELLED,
+                previous_value=PayrollRunStatus.DRAFT,
+                current_value=PayrollRunStatus.CANCELLED,
             )
 
             sentry_logger.info(
@@ -1312,8 +1312,8 @@ class PayrollRunService:
                 run_id,
                 user_id,
                 f"Payroll run submitted for review for period {run.period}",
-                PayrollRunStatus.DRAFT,
-                PayrollRunStatus.IN_REVIEW,
+                previous_value=PayrollRunStatus.DRAFT,
+                current_value=PayrollRunStatus.IN_REVIEW,
             )
 
             sentry_logger.info(
@@ -1434,8 +1434,8 @@ class PayrollRunService:
                 run_id,
                 user_id,
                 f"Payroll run approved for period {run.period}",
-                PayrollRunStatus.IN_REVIEW,
-                PayrollRunStatus.APPROVED,
+                previous_value=PayrollRunStatus.IN_REVIEW,
+                current_value=PayrollRunStatus.APPROVED,
             )
 
             self._adjustment_service.log_adjustments(adjustment_logs)
@@ -1541,8 +1541,8 @@ class PayrollRunService:
                 run_id,
                 user_id,
                 f"Payroll run marked as paid with reference {payment_reference}",
-                PayrollRunStatus.APPROVED,
-                PayrollRunStatus.PAID,
+                previous_value=PayrollRunStatus.APPROVED,
+                current_value=PayrollRunStatus.PAID,
             )
 
             sentry_logger.info(
