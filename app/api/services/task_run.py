@@ -459,7 +459,7 @@ class TaskRunService:
                     # for an employment period when a pay changes and maintain a boundary
                     # which changes when we move from a pay to another
                     # (boundary = current pay - 1 day) days paid = boundary - seg_start
-                    # seg_start: the clamped pay effective_from 
+                    # seg_start: the clamped pay effective_from
                     # period_start: the clamped period start
 
                     segments = {}
@@ -507,12 +507,18 @@ class TaskRunService:
                         monthrange(run.period.year, run.period.month)[1],
                     )
 
+                    employee_deductions = (
+                        employee_numbers["employee_pension"]
+                        + employee_numbers["monthly_paye"]
+                        + employee_numbers["other_deduction"]
+                    )
+
                     self.update_summary_counter(
                         employee_numbers["gross"],
                         employee_numbers["employee_pension"],
                         employee_numbers["employer_pension"],
                         employee_numbers["monthly_paye"],
-                        employee_numbers["other_deduction"],
+                        employee_deductions,
                         employee_numbers["net_pay"],
                     )
 
