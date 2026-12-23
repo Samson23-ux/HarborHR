@@ -92,12 +92,15 @@ class InviteService:
         recipient_email: str,
         token: str,
         employee_name: str,
+        invite_id: UUID,
         *,
         commit: bool = False,
     ) -> dict:
         email_id = await self._email_service.create_email(recipient_email, commit)
         payload: dict = {
             "email_id": str(email_id),
+            # lets the worker expire the invite if this email cannot be delivered
+            "invite_id": str(invite_id),
             "email_subject": email_subject,
             "email_message": invite_message(
                 token, employee_name, SETTINGS.INVITE_EXPIRY
@@ -267,6 +270,7 @@ class InviteService:
                 employee.email,
                 token,
                 employee.first_name,
+                invite.id,
             )
 
             await self._invite_repo.commit()

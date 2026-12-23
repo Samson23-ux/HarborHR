@@ -25,6 +25,7 @@ def send_email(
     email_subject: str,
     email_message: str,
     recipient_email: str,
+    invite_id: str | None = None,
 ):
     session: Session = get_db_session()
     email_service = EmailService(email_repo=EmailRepository(sync_session=session))

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.api.models.email import Email
 from app.api.repo.email import EmailRepository
+from app.api.repo.invite import InviteRepository
 from app.api.repo.payroll_run import PayrollRunRepository
 from app.api.repo.redis import RedisRepository
 from app.api.schemas.log import RunStateLogInDb, RunValueLogInDb
@@ -57,6 +58,15 @@ class BaseTaskWithFailure(celery_app.Task):
                 email.status = EmailStatus.FAILED
                 email.failed_at = datetime.now(UTC)
                 email_service.update_processed_email(email)
+
+            # an invite whose email never arrived cannot be accepted; expiring it
+            # frees the employee to be invited again
+            invite_id = kwargs.get("invite_id")
+            if invite_id:
+                InviteRepository(sync_session=session).sync_expire_invite(
+                    UUID(invite_id)
+                )
+                session.commit()
         except Exception as exc:  # noqa: BLE001
             sentry_sdk.capture_exception(exc)
             sentry_logger.error("Error occurred while saving email delievery status")

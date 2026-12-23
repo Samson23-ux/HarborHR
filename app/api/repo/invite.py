@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert
@@ -90,6 +91,14 @@ class InviteRepository(BaseRepository[InviteInDb, Invite]):
 
         stmt = select(self.model).where(*filter_conditions)
         return await self.sort_and_paginate(stmt, list_query)
+
+    def sync_expire_invite(self, invite_id: UUID):
+        # only an invite still waiting on its email; one accepted meanwhile stays
+        self.sync_session.execute(
+            update(self.model)
+            .where(self.model.id == invite_id, self.model.status == InviteStatus.ACTIVE)
+            .values(status=InviteStatus.EXPIRED)
+        )
 
     def sync_expire_invites(self) -> int:
         stmt = (
