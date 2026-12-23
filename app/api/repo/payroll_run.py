@@ -1,15 +1,18 @@
 from collections.abc import Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
+from itertools import chain
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, text
+from sqlalchemy import String, cast, delete, func, select, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.api.models.adjustment import Adjustment
 from app.api.models.payroll_run import PayrollRun, RunOneOffValue
 from app.api.models.statutory_rules import StatutoryRule
+from app.api.repo.adjustment import API_ADJUSTMENT_JSON, task_adjustment_json
 from app.api.repo.base import BaseRepository
 from app.api.schemas.payroll_run import (
     PayrollRunBase,
@@ -22,6 +25,23 @@ from app.core.config import get_settings
 from app.core.enum import AdjustmentStatus, ComputationStatus, PayrollRunStatus
 
 SETTINGS = get_settings()
+
+API_RUN_ONE_OFF_JSON = {
+    "id": RunOneOffValue.id,
+    "organization_id": RunOneOffValue.organization_id,
+    "payroll_run_id": RunOneOffValue.payroll_run_id,
+    "employee_id": RunOneOffValue.employee_id,
+    "bonus": cast(RunOneOffValue.bonus, String),
+    "reimbursement": cast(RunOneOffValue.reimbursement, String),
+    "created_by": RunOneOffValue.created_by,
+    "updated_at": RunOneOffValue.updated_at,
+    "created_at": RunOneOffValue.created_at,
+}
+
+TASK_RUN_ONE_OFF_JSON = {
+    "bonus": cast(RunOneOffValue.bonus, String),
+    "reimbursement": cast(RunOneOffValue.reimbursement, String),
+}
 
 
 class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
@@ -146,51 +166,117 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
         res = await self.async_session.execute(stmt)
         return res.scalar()
 
-    def _adjustment_subquery(self, per_run: bool, filters: dict):
-        stmt = (
-            select(func.array_agg(Adjustment).label("adjustment"))
+    @staticmethod
+    def _api_jsonb_object(json_object: dict):
+        return func.coalesce(
+            func.jsonb_agg(
+                func.jsonb_build_object(*chain.from_iterable(json_object.items()))
+            ),
+            func.jsonb_build_array(),
+            type_=JSONB,
+        )
+
+    @staticmethod
+    def _run_jsonb_object(key, json_object: dict):
+        return func.coalesce(
+            func.jsonb_object_agg(
+                key, func.jsonb_build_object(*chain.from_iterable(json_object.items()))
+            ),
+            func.jsonb_build_object(),
+            type_=JSONB,
+        )
+
+    @staticmethod
+    def _task_adjustment_subquery(run_id, **filters):
+        adjustment_object = task_adjustment_json(run_id)
+        adjustments_sq = (
+            select(
+                Adjustment.employee_id.label("employee_id"),
+                func.coalesce(
+                    func.jsonb_agg(
+                        func.jsonb_build_object(
+                            *chain.from_iterable(adjustment_object.items())
+                        )
+                    ),
+                    func.jsonb_build_array(),
+                    type_=JSONB,
+                ).label("adjustments"),
+            )
             .where(
+                Adjustment.status == AdjustmentStatus.PENDING,
+                Adjustment.organization_id == filters["organization_id"],
+            )
+            .group_by(Adjustment.employee_id)
+            .subquery()
+        )
+
+        return select(
+            func.coalesce(
+                func.jsonb_object_agg(
+                    adjustments_sq.c.employee_id, adjustments_sq.c.adjustments
+                ),
+                func.jsonb_build_object(),
+                type_=JSONB,
+            )
+        ).scalar_subquery()
+
+    def _run_with_details(self, adjustment_subquery, run_one_off_subquery, **filters):
+        return (
+            select(
+                self.model,
+                StatutoryRule,
+                adjustment_subquery,
+                run_one_off_subquery,
+            )
+            .join(StatutoryRule, self.model.statutory_rule_id == StatutoryRule.id)
+            .where(*(self._get_filters(**filters)))
+        )
+
+    async def get_run_with_details(self, **filters):
+        adjustment_subquery = (
+            select(self._api_jsonb_object(API_ADJUSTMENT_JSON))
+            .where(
+                Adjustment.payroll_run_id == filters["id"],
                 Adjustment.organization_id == filters["organization_id"],
                 Adjustment.status == AdjustmentStatus.PENDING,
             )
             .scalar_subquery()
         )
 
-        if per_run:
-            stmt = stmt.where(Adjustment.payroll_run_id == filters["id"])
-        return stmt
-
-    def _one_off_subquery(self, filters: dict):
-        return (
-            select(func.array_agg(RunOneOffValue).label("one_off"))
+        run_one_off_subquery = (
+            select(self._api_jsonb_object(API_RUN_ONE_OFF_JSON))
             .where(
-                RunOneOffValue.organization_id == filters["organization_id"],
                 RunOneOffValue.payroll_run_id == filters["id"],
+                RunOneOffValue.organization_id == filters["organization_id"],
             )
             .scalar_subquery()
         )
 
-    def _run_with_details(self, per_run: bool = False, **filters):
-        return (
-            select(
-                self.model,
-                StatutoryRule,
-                self._adjustment_subquery(per_run, filters),
-                self._one_off_subquery(filters),
-            )
-            .join(StatutoryRule, self.model.statutory_rule_id == StatutoryRule.id)
-            .where(*(self._get_filters(filters)))
-        )
-
-    async def get_run_with_details(self, **filters):
         res = await self.async_session.execute(
-            self._run_with_details(per_run=True, **filters)
+            self._run_with_details(adjustment_subquery, run_one_off_subquery, **filters)
         )
         return res.all()
 
     def sync_get_run_with_details(self, **filters):
+        adjustment_subquery = self._task_adjustment_subquery(filters["id"], **filters)
+
+        run_one_off_subquery = (
+            select(
+                self._run_jsonb_object(
+                    RunOneOffValue.employee_id, TASK_RUN_ONE_OFF_JSON
+                )
+            )
+            .where(
+                RunOneOffValue.payroll_run_id == filters["id"],
+                RunOneOffValue.organization_id == filters["organization_id"],
+            )
+            .scalar_subquery()
+        )
+
         res = self.sync_session.execute(
-            self._run_with_details(**filters).with_for_update()
+            self._run_with_details(
+                adjustment_subquery, run_one_off_subquery, **filters
+            ).with_for_update()
         )
         return res.all()
 
@@ -252,6 +338,14 @@ class RunOneOffValueRepository(BaseRepository[RunOneOffValueBase, RunOneOffValue
 
     def _parse_cursor_value(self, val, sort_type):
         return super()._parse_cursor_value(val, sort_type)
+
+    async def delete_run_one_off(self, payroll_run_id: UUID, organization_id: UUID):
+        await self.async_session.execute(
+            delete(self.model).where(
+                self.model.payroll_run_id == payroll_run_id,
+                self.model.organization_id == organization_id,
+            )
+        )
 
     async def create_one_off(self, values: list[RunOneOffValueInDb]):
         values = [o.model_dump(mode="json") for o in values]

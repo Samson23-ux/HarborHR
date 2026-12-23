@@ -60,8 +60,13 @@ class PayCalculation:
 
     @staticmethod
     def _apply_adjustment(
-        base_value: Decimal, adjustment_value: Decimal, adjustment_type: AdjustmentType
+        base_value: Decimal,
+        adjustment_value: Decimal | str,
+        adjustment_type: AdjustmentType,
     ):
+        # amounts from the run's jsonb aggregate arrive as strings
+        adjustment_value = Decimal(adjustment_value)
+
         if adjustment_type == AdjustmentType.INCREMENT:
             base_value += adjustment_value
         else:

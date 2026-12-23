@@ -117,6 +117,11 @@ class EmploymentPeriodResponse(Base):
     created_at: datetime
 
 
+class EmploymentPeriodRange(BaseModel):
+    start: date
+    end: date
+
+
 class EmployeePayResponse(Base):
     id: UUID
     employee_id: UUID

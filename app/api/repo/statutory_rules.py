@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -88,7 +88,7 @@ class StatutoryRuleRepository(BaseRepository[StatutoryRuleBase, StatutoryRule]):
         )
         return result.scalar()
 
-    async def get_active_statutory_rule(self, period_first_day: datetime) -> UUID | None:
+    async def get_active_statutory_rule(self, period_first_day: date) -> UUID | None:
         stmt = (
             select(self.model.id)
             .where(self.model.effective_from <= period_first_day)

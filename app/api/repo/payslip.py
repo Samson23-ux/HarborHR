@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import insert, select
+from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.api.models.payroll_run import PayrollRun
@@ -114,7 +114,23 @@ class PayslipRepository(BaseRepository[PayslipBase, Payslip]):
         return res.unique().scalar_one_or_none()
 
     def create_payslips(self, slips: list[dict]):
-        self.sync_session.execute(insert(self.model, slips))
+        self.sync_session.execute(insert(self.model), slips)
+
+    def delete_run_payslips(self, payroll_run_id: UUID, organization_id: UUID):
+        # segments first: they reference payslips with ondelete=restrict
+        run_slips = select(self.model.id).where(
+            self.model.payroll_run_id == payroll_run_id,
+            self.model.organization_id == organization_id,
+        )
+        self.sync_session.execute(
+            delete(PayslipSegment).where(PayslipSegment.payslip_id.in_(run_slips))
+        )
+        self.sync_session.execute(
+            delete(self.model).where(
+                self.model.payroll_run_id == payroll_run_id,
+                self.model.organization_id == organization_id,
+            )
+        )
 
 
 class PayslipSegmentRepository(BaseRepository[PayslipSegmentBase, PayslipSegment]):
@@ -144,4 +160,4 @@ class PayslipSegmentRepository(BaseRepository[PayslipSegmentBase, PayslipSegment
         return super()._parse_cursor_value(val, sort_type)
 
     def create_payslip_segments(self, segments: list[dict]):
-        self.sync_session.execute(insert(self.model, segments))
+        self.sync_session.execute(insert(self.model), segments)

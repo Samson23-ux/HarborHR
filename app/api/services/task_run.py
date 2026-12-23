@@ -12,6 +12,7 @@ from app.api.models.payroll_run import PayrollRun
 from app.api.models.statutory_rules import StatutoryRule
 from app.api.repo.payroll_run import PayrollRunRepository
 from app.api.repo.redis import RedisRepository
+from app.api.schemas.employee import EmploymentPeriodRange
 from app.api.schemas.payroll_run import PayrollRunSummary
 from app.api.schemas.payslip import PayslipInDb, PayslipSegmentInDb
 from app.api.services.pay_calculation import PayCalculation
@@ -41,6 +42,7 @@ class TaskRunService:
         self._per_employee_one_off_values = {}
 
         self._payslips = []
+        self._skipped_employees = []
         self._segments = []
         self._payslips_per_id = {}
 
@@ -52,71 +54,44 @@ class TaskRunService:
         self._total_deductions = Decimal("0.00")
         self._total_net = Decimal("0.00")
 
-    def scope_one_off_values(self, one_off_values):
-        for o in one_off_values:
-            self._per_employee_one_off_values[o["employee_id"]] = {
-                "bonus": o["bonus"],
-                "reimbursement": o["reimbursement"],
-            }
-
-    def scope_adjustments(self, adjustments):
-        for a in adjustments:
-            employee_id = a["employee_id"]
-            value = {
-                "adjustment_id": a["id"],
-                "amount": a["amount"],
-                "component_type": a["component_type"],
-                "adjustment_type": a["adjustment_type"],
-                "corrects_run_id": self._run_id,
-            }
-
-            if employee_id in self._per_employee_adjustments:
-                self._per_employee_adjustments[employee_id].append(value)
-            else:
-                self._per_employee_adjustments[employee_id] = [value]
-
-    def get_employment_period_days(
+    def get_employment_periods(
         self, run_period: date, periods: list[EmploymentPeriod]
     ) -> list[tuple[EmploymentPeriod, int]]:
         latest_period = periods[0]
-        run_total_days = monthrange(run_period.year, run_period.month)[1]
+        if latest_period.start_date < run_period.replace(day=1):
+            return [periods[0]]
 
-        if latest_period.start_date.month < run_period.month:
-            days_paid = None
-            if not latest_period.end_date:
-                days_paid = run_total_days
-            else:
-                days_paid = latest_period.end_date.day
+        return periods
 
-            return [(periods[0], days_paid)]
-
-        period = []
-        for p in periods:
-            days_paid = None
-
-            if p.start_date.month < run_period.month:
-                break
-
-            if not p.end_date:
-                days_paid = run_total_days - p.start_date.day + 1
-            else:
-                days_paid = p.end_date.day - p.start_date.day + 1
-
-            if p.start_date.month == run_period.month:
-                period.append((p, days_paid))
-
-        return period
+    def _skip_employee(self, employee_id: UUID, reason: str):
+        sentry_logger.warning(
+            "Employee {employee_id} skipped in run {run_id}: {reason}",
+            employee_id=employee_id,
+            run_id=self._run_id,
+            reason=reason,
+            details={"org_id": self._org_id},
+        )
+        self._skipped_employees.append({"employee_id": employee_id, "reason": reason})
 
     def get_employee_pay(self, run_period: date, pay: list[EmployeePay]):
-        if pay[0].effective_from.month < run_period.month:
+        if pay[0].effective_from < run_period.replace(day=1):
             return [pay[0]]
 
-        res = []
+        res, pay_count = [], 0
         for p in pay:
-            if p.effective_from.month < run_period.month:
-                break
+            # keep the first pay that falls before the period to allow
+            # for overlaps into the first n days of the period
+            if p.effective_from < run_period.replace(day=1):
+                if pay_count <= 0:
+                    res.append(p)
+                    pay_count += 1
+                else:
+                    break
 
-            if p.effective_from.month == run_period.month:
+            if (p.effective_from.year, p.effective_from.month) == (
+                run_period.year,
+                run_period.month,
+            ):
                 res.append(p)
 
         return res
@@ -438,7 +413,11 @@ class TaskRunService:
             if run_with_details:
                 row = run_with_details[0]
 
-                run = row[0]
+                run, statutory_rule = row[0], row[1]
+
+                self._per_employee_adjustments = row[2]
+                self._per_employee_one_off_values = row[3]
+
                 previous_state = run.computation_status
                 previous_run_values = {
                     "computation_status": previous_state.value,
@@ -460,31 +439,66 @@ class TaskRunService:
                     )
                 )
 
-                self.scope_adjustments(row[2])
-                self.scope_one_off_values(row[3])
-
-                run, statutory_rule = row[0], row[1]
-
                 self._send_heartbeat()
                 last_heartbeat_at = datetime.now(UTC)
 
                 for e in employees:
+                    if not e.employee_pay:
+                        self._skip_employee(
+                            e.id, "No pay record effective by the end of the period"
+                        )
+                        continue
+
                     employee_pay = self.get_employee_pay(run.period, e.employee_pay)
-                    employment_periods = self.get_employment_period_days(
+                    employment_periods = self.get_employment_periods(
                         run.period, e.employment_periods
                     )
 
+                    # pay changes create segments in a run's period for an employee
+                    # and a pay is only valid until the next pay so we create a split
+                    # for an employment period when a pay changes and maintain a boundary
+                    # which changes when we move from a pay to another
+                    # (boundary = current pay - 1 day) days paid = boundary - seg_start
+                    # seg_start: the clamped pay effective_from 
+                    # period_start: the clamped period start
+
                     segments = {}
-                    for period, days_paid in employment_periods:
+                    month_end = run.period.replace(
+                        day=monthrange(run.period.year, run.period.month)[1]
+                    )
+                    for period in employment_periods:
+                        employment_range = EmploymentPeriodRange(
+                            start=max(period.start_date, run.period.replace(day=1)),
+                            end=min(period.end_date or month_end, month_end),
+                        )
+                        boundary = employment_range.end  # period's end
+
                         for pay in employee_pay:
-                            if pay.effective_from <= period.start_date:
-                                if pay.version in segments:
-                                    segments[pay.version]["days_paid"] += days_paid
-                                else:
-                                    segments[pay.version] = {
-                                        "pay": pay,
-                                        "days_paid": days_paid,
-                                    }
+                            if pay.effective_from > boundary:
+                                continue
+
+                            seg_start = max(pay.effective_from, employment_range.start)
+                            days_paid = (boundary - seg_start).days + 1
+
+                            if pay.version in segments:
+                                segments[pay.version]["days_paid"] += days_paid
+                            else:
+                                segments[pay.version] = {
+                                    "pay": pay,
+                                    "days_paid": days_paid,
+                                }
+
+                            if pay.effective_from <= employment_range.start:
+                                break
+
+                            boundary = pay.effective_from - timedelta(days=1)
+
+                    if not segments:
+                        self._skip_employee(
+                            e.id,
+                            "No pay record covers the employment dates in the period",
+                        )
+                        continue
 
                     employee_numbers = self.calculate_run(
                         e.id,
@@ -520,8 +534,11 @@ class TaskRunService:
                     total_paye=self._total_paye,
                     total_deductions=self._total_deductions,
                     total_net=self._total_net,
+                    skipped_employees=self._skipped_employees,
                 ).model_dump(mode="json")
 
+                # a recalculation replaces the previous results in this transaction
+                payslip_service.delete_run_payslips(self._run_id, self._org_id)
                 payslip_service.create_payslips(self._payslips)
                 segment_service.create_payslip_segments(self._segments)
 
@@ -543,14 +560,21 @@ class TaskRunService:
         statutory_rule: StatutoryRule,
         calendar_days: int,
     ):
+        # both maps come from jsonb_object_agg: keys are strings and amounts are
+        # strings (cast in sql so no float conversion touches money)
         bonus, reimbursement = None, None
-        employee_one_off = self._per_employee_one_off_values.get(employee_id)
+        employee_one_off = self._per_employee_one_off_values.get(str(employee_id))
 
         if employee_one_off:
             bonus = employee_one_off.get("bonus")
             reimbursement = employee_one_off.get("reimbursement")
 
-        adjustments = self._per_employee_adjustments.get(employee_id)
+            bonus = Decimal(bonus) if bonus is not None else None
+            reimbursement = (
+                Decimal(reimbursement) if reimbursement is not None else None
+            )
+
+        adjustments = self._per_employee_adjustments.get(str(employee_id))
 
         slip_id = uuid7()
         for i, s in enumerate(segments.values()):
@@ -564,6 +588,8 @@ class TaskRunService:
 
             sent_bonus = bonus if seg_num == 1 else None
             sent_adjustments = adjustments if seg_num == 1 else None
+            sent_reimbursement = reimbursement if seg_num == 1 else None
+
             segment = self._compute_segment(
                 pay.id,
                 slip_id,
@@ -574,7 +600,7 @@ class TaskRunService:
                 statutory_rule,
                 pay_calculation,
                 bonus=sent_bonus,
-                reimbursement=reimbursement,
+                reimbursement=sent_reimbursement,
                 other_deduction=pay.other_deduction,
             )
 
@@ -609,7 +635,7 @@ class TaskRunService:
         }
 
     def get_run(self) -> PayrollRun | None:
-        return self._run_repo.get_run(id=self._run_id, organization_id=self._org_id)
         # callers such as mark_run_as_failed open a fresh session; without the org
         # set, rls hides the run and the failure is silently never recorded
         self._run_repo.set_org_id_sync(self._org_id)
+        return self._run_repo.get_run(id=self._run_id, organization_id=self._org_id)

@@ -13,6 +13,7 @@ from app.api.schemas.payroll_run import (
     PayrollRunSendBack,
     PayrollRunSummary,
     PayrollRunSummaryItem,
+    PayrollRunWithDetails,
     RunParticipantListQuery,
     RunParticipantResponse,
 )
@@ -108,7 +109,7 @@ async def get_run_remittances(
 @router.get(
     "/runs/{id}",
     status_code=200,
-    response_model=SuccessResponse[PayrollRunResponse],
+    response_model=SuccessResponse[PayrollRunResponse | PayrollRunWithDetails],
     description="Get a run",
     dependencies=[read_limiter],
 )

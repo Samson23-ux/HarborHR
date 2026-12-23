@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import String, cast, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.api.models.adjustment import Adjustment, AdjustmentLog
@@ -14,6 +14,30 @@ from app.api.schemas.adjustment import (
 )
 from app.api.schemas.log import LogBase
 from app.core.enum import AdjustmentStatus
+
+API_ADJUSTMENT_JSON = {
+    "id": Adjustment.id,
+    "organization_id": Adjustment.organization_id,
+    "employee_id": Adjustment.employee_id,
+    "payroll_run_id": Adjustment.payroll_run_id,
+    "applied_in_run_id": Adjustment.applied_in_run_id,
+    "adjustment_type": Adjustment.adjustment_type,
+    "component_type": Adjustment.component_type,
+    "amount": cast(Adjustment.amount, String),
+    "status": Adjustment.status,
+    "created_by": Adjustment.created_by,
+    "reason": Adjustment.reason,
+    "created_at": Adjustment.created_at,
+}
+
+def task_adjustment_json(run_id):
+    return {
+        "adjustment_id": Adjustment.id,
+        "adjustment_type": Adjustment.adjustment_type,
+        "component_type": Adjustment.component_type,
+        "amount": cast(Adjustment.amount, String),
+        "corrects_run_id": run_id,
+    }
 
 
 class AdjustmentRepository(BaseRepository[AdjustmentBase, Adjustment]):

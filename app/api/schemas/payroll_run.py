@@ -135,6 +135,11 @@ class PayrollRunWithDetails(PayrollRunResponse):
     one_off_values: list[RunOneOffValueResponse] | list
 
 
+class SkippedEmployee(BaseModel):
+    employee_id: UUID
+    reason: str
+
+
 class PayrollRunSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -145,6 +150,8 @@ class PayrollRunSummary(BaseModel):
     total_paye: Decimal
     total_deductions: Decimal  # (employee pension + PAYE + other deductions)
     total_net: Decimal
+    # defaults so summaries saved before this field still validate
+    skipped_employees: list[SkippedEmployee] = Field(default_factory=list)
 
 
 class PayrollRunSummaryItem(PayrollRunSummary):

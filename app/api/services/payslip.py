@@ -126,6 +126,9 @@ class PayslipService:
     def create_payslips(self, slips: list[dict]):
         self._payslip_repo.create_payslips(slips)
 
+    def delete_run_payslips(self, payroll_run_id: UUID, organization_id: UUID):
+        self._payslip_repo.delete_run_payslips(payroll_run_id, organization_id)
+
 
 class PayslipSegmentService:
     def __init__(self, segment_repo: PayslipSegmentRepository):

@@ -1,4 +1,3 @@
-import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid7
 from zoneinfo import ZoneInfo
@@ -80,8 +79,9 @@ from app.worker.tasks.run import calculate_run
 
 SECURITY = Security()
 SETTINGS = get_settings()
-# matches single and composite keys, e.g. "Key (employee_id, organization_id)=(a, b)"
-FK_KEY_ERROR_RE = r"Key \(([^)]+)\)=\(([^)]+)\)"
+# postgres omits key values from fk errors when the referenced table has rls,
+# so the constraint name is the only reliable way to tell which fk failed
+EMPLOYEE_FK_CONSTRAINTS = {"one_off_employee_org_fk"}
 
 
 class PayrollRunService:
@@ -139,12 +139,7 @@ class PayrollRunService:
             period=period,
             statutory_rule_id=(
                 await self._statutory_service.get_active_statutory_rule(
-                    datetime(
-                        period.year,
-                        period.month,
-                        period.day,
-                        tzinfo=ZoneInfo(SETTINGS.DEFAULT_TIMEZONE),
-                    )
+                    period.replace(day=1)
                 )
             ),
             last_enqueued_at=datetime.now(UTC),
@@ -235,22 +230,15 @@ class PayrollRunService:
     def _fk_violation(exc: IntegrityError, org_id: UUID, action: str):
         cause = exc.orig.__cause__
 
-        if isinstance(cause, ForeignKeyViolationError):
-            match = re.search(FK_KEY_ERROR_RE, getattr(cause, "detail", "") or "")
-            keys = dict(
-                zip(
-                    (k.strip() for k in match.group(1).split(",")),
-                    (v.strip() for v in match.group(2).split(",")),
-                )
-            ) if match else {}
-            value = keys.get("employee_id")
-
-            if value is not None:
-                sentry_logger.warning(
-                    "Employee not found for one-off value",
-                    details={"org_id": org_id, "employee_id": value},
-                )
-                raise NotFoundError(entity="Employee") from exc
+        if (
+            isinstance(cause, ForeignKeyViolationError)
+            and getattr(cause, "constraint_name", None) in EMPLOYEE_FK_CONSTRAINTS
+        ):
+            sentry_logger.warning(
+                "Employee not found for one-off value",
+                details={"org_id": org_id},
+            )
+            raise NotFoundError(entity="Employee") from exc
 
         sentry_sdk.capture_exception(exc)
         sentry_logger.error(
@@ -387,12 +375,10 @@ class PayrollRunService:
 
             row = db_res[0]
 
-            adjustments = [
-                AdjustmentResponse.model_validate(dict(a)) for a in row[2] or []
-            ]
+            adjustments = [AdjustmentResponse.model_validate(dict(a)) for a in row[2]]
 
             one_off_values = [
-                RunOneOffValueResponse.model_validate(dict(o)) for o in row[3] or []
+                RunOneOffValueResponse.model_validate(dict(o)) for o in row[3]
             ]
 
             run_summary = (
@@ -947,6 +933,9 @@ class PayrollRunService:
                 else []
             )
 
+            # the recalculation body is the full set of one-offs for the run, so the
+            # previous set is replaced, and an empty body clears it
+            await self._one_off_service.delete_run_one_off(run_id, org_id)
             if one_off_values:
                 await self._one_off_service.create_one_off(one_off_values)
 
@@ -1587,3 +1576,8 @@ class RunOneOffValueService:
 
     async def create_one_off(self, one_off_values: list[RunOneOffValueInDb]):
         await self._run_one_off_value_repo.create_one_off(one_off_values)
+
+    async def delete_run_one_off(self, payroll_run_id: UUID, organization_id: UUID):
+        await self._run_one_off_value_repo.delete_run_one_off(
+            payroll_run_id, organization_id
+        )

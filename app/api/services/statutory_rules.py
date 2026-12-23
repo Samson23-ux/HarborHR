@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date
 from uuid import UUID
 
 import sentry_sdk
@@ -121,7 +121,7 @@ class StatutoryRuleService:
             )
             raise ServerError() from exc
 
-    async def get_active_statutory_rule(self, period_first_day: datetime):
+    async def get_active_statutory_rule(self, period_first_day: date):
         return await self._statutory_rule_repo.get_active_statutory_rule(
             period_first_day
         )

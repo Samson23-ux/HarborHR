@@ -1,7 +1,8 @@
+from calendar import monthrange
 from collections.abc import Sequence
 from datetime import date
 
-from sqlalchemy import extract, or_, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -40,8 +41,6 @@ class EmployeeRepository(BaseRepository[EmployeeBase, Employee]):
             filter_conditions.append(
                 self.model.organization_id == filters["organization_id"]
             )
-        if "email_exists" in filters:
-            filter_conditions.append(self.model.email.is_not(None))
 
         return filter_conditions
 
@@ -141,28 +140,36 @@ class EmployeeRepository(BaseRepository[EmployeeBase, Employee]):
     def get_organization_employees(
         self, run_period: date, **filters
     ) -> Sequence[Employee]:
+        # compare full dates against the run's month, never the month number
+        # alone, or a period in another year would match
+        month_start = run_period.replace(day=1)
+        month_end = run_period.replace(
+            day=monthrange(run_period.year, run_period.month)[1]
+        )
+
+        overlaps_month = and_(
+            EmploymentPeriod.start_date <= month_end,
+            or_(
+                EmploymentPeriod.end_date.is_(None),
+                EmploymentPeriod.end_date >= month_start,
+            ),
+        )
+
         stmt = (
             select(self.model)
-            .where(*self._get_filters(**filters))
-            .options(
-                selectinload(
-                    self.model.employment_periods.and_(
-                        extract("month", EmploymentPeriod.start_date)
-                        <= run_period.month,
-                        or_(
-                            EmploymentPeriod.end_date.is_(None),
-                            extract("month", EmploymentPeriod.end_date)
-                            >= run_period.month,
-                        ),
-                    )
-                )
+            .where(
+                *self._get_filters(**filters),
+                # only employees employed at some point in the run's month
+                exists().where(
+                    EmploymentPeriod.employee_id == self.model.id, overlaps_month
+                ),
             )
+            .options(selectinload(self.model.employment_periods.and_(overlaps_month)))
             .options(
                 selectinload(
                     self.model.employee_pay.and_(
                         EmployeePay.voided_at.is_(None),
-                        extract("month", EmployeePay.effective_from)
-                        <= run_period.month,
+                        EmployeePay.effective_from <= month_end,
                     )
                 )
             )

@@ -176,7 +176,6 @@ class TestScopeRunValues:
         service.scope_adjustments(adjustments)
 
         scoped = service._per_employee_adjustments[employee_id]
-        print(scoped)
         assert [a["adjustment_id"] for a in scoped] == [a["id"] for a in adjustments]
         assert scoped[0]["amount"] == Decimal("10000.00")
         assert scoped[1]["adjustment_type"] == "decrement"
