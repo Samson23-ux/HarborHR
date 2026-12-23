@@ -377,7 +377,7 @@ class ExceptionHandler:
                     "status": "error",
                     "message": (
                         "The payroll run is {current}; this action requires "
-                        "a {required} run."
+                        "the run to be {required}."
                     ),
                 },
             ),

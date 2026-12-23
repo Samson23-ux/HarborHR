@@ -80,14 +80,14 @@ class EmployeePayService:
 
                 if employee_pay.effective_from <= run_period_last_day:
                     sentry_logger.warning(
-                        "Pay effective_from is after the latest approved or paid "
-                        "run period",
+                        "Pay effective_from falls on or before the latest approved "
+                        "or paid run period",
                         effective_from=employee_pay.effective_from,
                         details={"org_id": org_id},
                     )
                     raise InvalidEmployeePayEffectiveFromError(
                         reason=(
-                            "effective_from must be on or before the last day of "
+                            "effective_from must be after the last day of "
                             "the latest approved or paid payroll run's period"
                         )
                     )
