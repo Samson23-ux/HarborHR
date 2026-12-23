@@ -461,6 +461,8 @@ class PayrollRunService:
             )
             filters["organization_id"] = org_id
             filters["has_summary"] = True
+            # cancelled runs are excluded unless the client asks for them
+            filters.setdefault("exclude_cancelled", "run_status" not in filters)
 
             records: dict = await self._payroll_run_repo.get_runs(list_query, **filters)
 
@@ -550,6 +552,8 @@ class PayrollRunService:
             )
             filters["organization_id"] = org_id
             filters["has_summary"] = True
+            # cancelled runs are excluded unless the client asks for them
+            filters.setdefault("exclude_cancelled", "run_status" not in filters)
 
             records: dict = await self._payroll_run_repo.get_runs(list_query, **filters)
 

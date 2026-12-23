@@ -72,6 +72,10 @@ class PayrollRunRepository(BaseRepository[PayrollRunBase, PayrollRun]):
             filter_conditions.append(self.model.period == filters["period"])
         if "run_status" in filters:
             filter_conditions.append(self.model.run_status == filters["run_status"])
+        if filters.get("exclude_cancelled"):
+            filter_conditions.append(
+                self.model.run_status != PayrollRunStatus.CANCELLED
+            )
         if "computation_status" in filters:
             filter_conditions.append(
                 self.model.computation_status == filters["computation_status"]
