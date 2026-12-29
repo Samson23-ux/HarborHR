@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from app.api.routers import (
     adjustments,
     auth,
+    dashboard,
     employee,
     events,
     invite,
@@ -20,6 +21,7 @@ router = APIRouter(prefix=SETTINGS.API_PREFIX)
 router.include_router(adjustments.router, tags=["Adjustments"])
 router.include_router(auth.router, tags=["Auth"])
 router.include_router(invite.router, tags=["Invite"])
+router.include_router(dashboard.router, tags=["Dashboard"])
 router.include_router(events.router, tags=["Events"])
 router.include_router(employee.router, tags=["Employee"])
 router.include_router(payroll_run.router, tags=["Payroll Run"])

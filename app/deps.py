@@ -27,6 +27,7 @@ from app.api.repo.user import UserRepository
 from app.api.schemas.user import CachedUser
 from app.api.services.adjustment import AdjustmentService
 from app.api.services.auth import AuthService
+from app.api.services.dashboard import DashBoardService
 from app.api.services.email import EmailService
 from app.api.services.employee import EmployeeService
 from app.api.services.employee_pay import EmployeePayService
@@ -53,7 +54,7 @@ from app.core.exceptions import (
     TokenExpiredError,
 )
 from app.core.security import Security
-from app.database.session import get_session
+from app.database.session import async_session, get_session
 from app.limiter import _limiter_handler
 
 SETTINGS = get_settings()
@@ -91,6 +92,7 @@ async def get_user_repo(session: DBSession) -> UserRepository:
 
 async def get_redis_repo(redis: RedisDep) -> RedisRepository:
     return RedisRepository(async_redis=redis)
+
 
 
 async def get_email_repo(session: DBSession) -> EmailRepository:
@@ -213,6 +215,11 @@ async def get_user_service(user_repo: UserRepo, redis_repo: RedisRepo) -> UserSe
     return UserService(user_repo=user_repo, redis_repo=redis_repo)
 
 
+async def get_dashboard_service() -> DashBoardService:
+    # the dashboard runs its queries in parallel, one session each
+    return DashBoardService(session_maker=async_session)
+
+
 async def get_employee_service(
     employee_repo: EmployeeRepo, redis_repo: RedisRepo
 ) -> EmployeeService:
@@ -312,6 +319,7 @@ async def get_log_state_service(state_repo: RunStateLogRepo):
     return RunStateLogService(repo=state_repo)
 
 
+DashboardServiceDep = Annotated[DashBoardService, Depends(get_dashboard_service)]
 EventServiceDep = Annotated[EventService, Depends(get_event_service)]
 OtpServiceDep = Annotated[OtpService, Depends(get_otp_service)]
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
