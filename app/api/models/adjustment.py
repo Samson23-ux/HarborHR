@@ -69,6 +69,7 @@ class Adjustment(Base):
             name="adjustment_employee_org_fk",
         ),
         Index("idx_adjustment_org_run_id", "organization_id", "payroll_run_id"),
+        Index("idx_adjustments_org_status", "organization_id", "payroll_run_id"),
         UniqueConstraint(
             "employee_id",
             "payroll_run_id",

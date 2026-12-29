@@ -68,6 +68,7 @@ class Payslip(Base):
             name="payslip_employee_org_fk",
         ),
         Index("idx_payslip_org_id_run", "organization_id", "payroll_run_id"),
+        Index("idx_payslip_payroll_run_fk", "payroll_run_id"),
         UniqueConstraint(
             "payroll_run_id", "employee_id", name="payslip_run_employee_unique"
         ),

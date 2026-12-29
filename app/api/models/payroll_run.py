@@ -76,6 +76,7 @@ class PayrollRun(Base):
             postgresql_where=(run_status != PayrollRunStatus.CANCELLED),
         ),
         Index("idx_payroll_run_id_org_id", "organization_id", "id"),
+        Index("idx_payroll_run_status_org_id", "organization_id", "run_status"),
         Index("idx_payroll_run_statutory_rule", "statutory_rule_id"),
     )
 
