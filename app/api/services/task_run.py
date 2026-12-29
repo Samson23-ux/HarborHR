@@ -147,6 +147,7 @@ class TaskRunService:
         pensionable_pay: Decimal,
         relief_without_one_off: Decimal,
         pay_calculation: PayCalculation,
+        prorated_pay: dict,
         annual_tax_without_one_off: Decimal,
         annual_gross_without_one_off: Decimal,
         annual_taxable_without_one_off: Decimal,
@@ -161,6 +162,7 @@ class TaskRunService:
             housing=pay_calculation.housing,
             transport=pay_calculation.transport,
             other_allowance=pay_calculation.other_allowance,
+            prorated_pay=prorated_pay,
             gross=gross,
             pensionable_pay=pensionable_pay,
             annual_gross=with_bonus.get("annual_gross_with_one_off")
@@ -386,6 +388,8 @@ class TaskRunService:
             components["pensionable_pay"],
             components["relief_without_one_off"],
             pay_calculation,
+            # the same prorated values the segment's gross is built from
+            pay_calculation._prorate(days_paid, calendar_days),
             components["annual_tax_without_one_off"],
             components["annual_gross_without_one_off"],
             components["annual_taxable_without_one_off"],

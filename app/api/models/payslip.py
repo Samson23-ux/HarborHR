@@ -109,6 +109,8 @@ class PayslipSegment(Base):
     housing: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
     transport: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
     other_allowance: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
+    # what was actually paid for each component in this segment
+    prorated_pay: Mapped[dict | None] = mapped_column(JSONB)
     gross: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
     pensionable_pay: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))
     annual_gross: Mapped[Decimal] = mapped_column(Numeric(precision=14, scale=2))

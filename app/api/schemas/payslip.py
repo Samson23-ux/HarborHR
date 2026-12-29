@@ -55,6 +55,7 @@ class PayslipSegmentBase(BaseModel):
     housing: Decimal
     transport: Decimal
     other_allowance: Decimal
+    prorated_pay: dict[str, Decimal] | None = None
     gross: Decimal
     pensionable_pay: Decimal
     annual_gross: Decimal
