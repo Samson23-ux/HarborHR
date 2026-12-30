@@ -373,6 +373,52 @@ class TestDashboard:
         }
 
     @pytest.mark.asyncio
+    async def test_ignores_earlier_finalised_runs(
+        self, async_client: httpx.AsyncClient, session_maker, dashboard_service
+    ):
+        user, _ = await _arrange_finalised_run(session_maker)
+        # an approved run two months ago, for one employee
+        chidi, chidi_pay = await _employee(session_maker, user)
+        earlier = await _add_run_to_db(session_maker, user, period=_run_period(62))
+        chidi_slip = await _add_payslip_to_db(
+            session_maker,
+            earlier,
+            chidi,
+            chidi_pay,
+            paid=BISI_PAID,
+            employee_pension=Decimal("32000.00"),
+            employer_pension=Decimal("40000.00"),
+            monthly_paye=Decimal("50000.00"),
+        )
+        async with session_maker() as session:
+            stored = await session.get(PayrollRun, earlier["id"])
+            stored.run_summary = _summary(chidi_slip)
+            await session.commit()
+
+        res = await async_client.get(
+            "/dashboard",
+            params=DASHBOARD_PARAMS,
+            headers=await _login_user(async_client, user),
+        )
+
+        assert res.status_code == 200
+        data = res.json()["data"]
+
+        # the headline, cost breakdown and distribution cover this month's run
+        assert data["headline"]["total_payslips"] == 2
+        assert data["headline"]["total_gross"] == "900000.00"
+        assert Decimal(data["cost_breakdown"]["basic"]) == Decimal("550000.00")
+        distribution = data["net_pay_distribution"]
+        assert sum(b["employee_count"] for b in distribution["pay_bands"]) == 2
+        assert Decimal(distribution["average_net"]) == Decimal("355966.66")
+
+        # the earlier run is what the change compares against: 900,000 vs 400,000
+        assert data["payroll_change"]["total_gross"] == {
+            "change": "500000.00",
+            "change_percent": "125.00",
+        }
+
+    @pytest.mark.asyncio
     async def test_excludes_other_organizations(
         self, async_client: httpx.AsyncClient, session_maker, dashboard_service
     ):

@@ -94,6 +94,17 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
             [PayrollRunStatus.APPROVED, PayrollRunStatus.PAID]
         )
 
+    def _latest_run_id(self, org_id: UUID):
+        # the latest finalised run, which the headline, cost breakdown and net pay
+        # distribution all report on
+        return (
+            select(PayrollRun.id)
+            .where(PayrollRun.organization_id == org_id, self._valid_run())
+            .order_by(PayrollRun.period.desc(), PayrollRun.id.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+
     @staticmethod
     def _jsonb_select(json_object: dict, *, sort_agg: bool = False, sort_field=None):
         jsonb_object = func.jsonb_build_object(
@@ -219,22 +230,9 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
         )
 
     def _headline_subquery(self, org_id: UUID):
-        run_rank = (
-            select(
-                PayrollRun.id,
-                func.row_number()
-                .over(order_by=[PayrollRun.period.desc(), PayrollRun.id.desc()])
-                .label("row_num"),
-            )
-            .where(PayrollRun.organization_id == org_id, self._valid_run())
-            .cte("run_rank")
-        )
-
         headline = (
             select(*self._headline_stats())
-            .select_from(run_rank)
-            .join(Payslip, run_rank.c.id == Payslip.payroll_run_id)
-            .where(run_rank.c.row_num == 1)
+            .where(Payslip.payroll_run_id == self._latest_run_id(org_id))
             .subquery("headline")
         )
 
@@ -406,13 +404,7 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
         ).scalar_subquery()
 
     async def cost_breakdown(self, org_id: UUID):
-        latest_run_id = (
-            select(PayrollRun.id)
-            .where(PayrollRun.organization_id == org_id, self._valid_run())
-            .order_by(PayrollRun.period.desc(), PayrollRun.id.desc())
-            .limit(1)
-            .scalar_subquery()
-        )
+        latest_run_id = self._latest_run_id(org_id)
 
         payslip_cost = self._payslip_cost(latest_run_id)
         one_off_cost = self._one_off_cost(latest_run_id)
@@ -531,9 +523,7 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
     async def net_pay_distribution(self, org_id: UUID):
         distribution_cte = (
             select(Payslip.id, Payslip.net_pay)
-            .select_from(PayrollRun)
-            .join(Payslip, PayrollRun.id == Payslip.payroll_run_id)
-            .where(PayrollRun.organization_id == org_id, self._valid_run())
+            .where(Payslip.payroll_run_id == self._latest_run_id(org_id))
             .cte("distribution_cte")
         )
 
