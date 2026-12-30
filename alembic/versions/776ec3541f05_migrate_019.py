@@ -1,4 +1,4 @@
-"""migrate_018
+"""migrate_019
 
 Revision ID: 776ec3541f05
 Revises: 5d8e2b7c4a19
