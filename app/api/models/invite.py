@@ -68,5 +68,5 @@ class Invite(Base):
             "expires_at",
             postgresql_where=(status == InviteStatus.ACTIVE),
         ),
-        Index("idx_invites_status_org_id", "organization_id", "status"),
+        Index("idx_invites_status_org_id", "organization_id", "expires_at"),
     )
