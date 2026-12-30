@@ -22,7 +22,10 @@ from app.api.schemas.dashboard import (
     PendingWork,
 )
 from app.api.schemas.user import CachedUser
+from app.core.config import get_settings
 from app.core.exceptions import ServerError
+
+SETTINGS = get_settings()
 
 EMPTY_NET_PAY_BANDS = [
     {"lower_bound": 0, "upper_bound": 99_999, "employee_count": 0},
@@ -189,8 +192,13 @@ class DashBoardService:
                     # no payslips (e.g. a new org): every band, empty
                     for band in row.net_pay_distribution or EMPTY_NET_PAY_BANDS
                 ],
-                average_net=distribution[0].average_net_pay or 0,
-                median_net=distribution[0].median_net_pay or 0,
+                average_net=Decimal(distribution[0].average_net_pay or 0).quantize(
+                    Decimal(SETTINGS.ROUNDING_PLACES), rounding=SETTINGS.ROUNDING
+                ),
+                # percentile_cont interpolates at full precision; money is to the cent
+                median_net=Decimal(distribution[0].median_net_pay or 0).quantize(
+                    Decimal(SETTINGS.ROUNDING_PLACES), rounding=SETTINGS.ROUNDING
+                ),
             )
 
             sentry_logger.info(
