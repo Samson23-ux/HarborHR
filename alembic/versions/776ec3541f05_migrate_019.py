@@ -35,7 +35,7 @@ def upgrade() -> None:
     )
     op.drop_index(op.f("idx_invites_status_org_id"), table_name="invites")
     op.create_index(
-        "idx_invites_org_expires_at",
+        "idx_invites_status_org_id",
         "invites",
         ["organization_id", "expires_at"],
         unique=False,
@@ -60,7 +60,7 @@ def downgrade() -> None:
         ["organization_id", "run_status"],
         unique=False,
     )
-    op.drop_index("idx_invites_org_expires_at", table_name="invites")
+    op.drop_index("idx_invites_status_org_id", table_name="invites")
     op.create_index(
         op.f("idx_invites_status_org_id"),
         "invites",
