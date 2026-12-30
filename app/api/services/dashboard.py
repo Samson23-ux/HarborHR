@@ -24,6 +24,19 @@ from app.api.schemas.dashboard import (
 from app.api.schemas.user import CachedUser
 from app.core.exceptions import ServerError
 
+EMPTY_NET_PAY_BANDS = [
+    {"lower_bound": 0, "upper_bound": 99_999, "employee_count": 0},
+    {"lower_bound": 100_000, "upper_bound": 199_999, "employee_count": 0},
+    {"lower_bound": 200_000, "upper_bound": 299_999, "employee_count": 0},
+    {"lower_bound": 300_000, "upper_bound": 399_999, "employee_count": 0},
+    {"lower_bound": 400_000, "upper_bound": 499_999, "employee_count": 0},
+    {"lower_bound": 500_000, "upper_bound": 599_999, "employee_count": 0},
+    {"lower_bound": 600_000, "upper_bound": 699_999, "employee_count": 0},
+    {"lower_bound": 700_000, "upper_bound": 799_999, "employee_count": 0},
+    {"lower_bound": 800_000, "upper_bound": 899_999, "employee_count": 0},
+    {"lower_bound": 900_000, "upper_bound": 999_999, "employee_count": 0},
+]
+
 
 class DashBoardService:
     """An AsyncSession can only run one query at a time, so each dashboard query
@@ -118,12 +131,13 @@ class DashBoardService:
                 for activity in employee_activity_json
             }
 
-            # latest finalised run first, then the one before it
-            current = change[0].run_summary
-            previous = change[1].run_summary if len(change) > 1 else {}
+            # latest finalised run's summary first, then the one before it;
+            # a new org has neither
+            current = change[0] if change else {}
+            previous = change[1] if len(change) > 1 else {}
 
-            current_employer_cost = Decimal(current["total_gross"]) + Decimal(
-                current["total_employer_pension"]
+            current_employer_cost = Decimal(current.get("total_gross", 0)) + Decimal(
+                current.get("total_employer_pension", 0)
             )
             previous_employer_cost = Decimal(previous.get("total_gross", 0)) + Decimal(
                 previous.get("total_employer_pension", 0)
@@ -131,19 +145,19 @@ class DashBoardService:
 
             payroll_change = PayrollChange(
                 total_payslips=self._change(
-                    Decimal(current["total_payslips"]),
+                    Decimal(current.get("total_payslips", 0)),
                     Decimal(previous.get("total_payslips", 0)),
                 ),
                 total_gross=self._change(
-                    Decimal(current["total_gross"]),
+                    Decimal(current.get("total_gross", 0)),
                     Decimal(previous.get("total_gross", 0)),
                 ),
                 total_net=self._change(
-                    Decimal(current["total_net"]),
+                    Decimal(current.get("total_net", 0)),
                     Decimal(previous.get("total_net", 0)),
                 ),
                 total_paye=self._change(
-                    Decimal(current["total_paye"]),
+                    Decimal(current.get("total_paye", 0)),
                     Decimal(previous.get("total_paye", 0)),
                 ),
                 employer_cost=self._change(
@@ -172,10 +186,11 @@ class DashBoardService:
                 pay_bands=[
                     NetPayBand.model_validate(band)
                     for row in distribution
-                    for band in row.net_pay_distribution
+                    # no payslips (e.g. a new org): every band, empty
+                    for band in row.net_pay_distribution or EMPTY_NET_PAY_BANDS
                 ],
-                average_net=distribution[0].average_net_pay,
-                median_net=distribution[0].median_net_pay,
+                average_net=distribution[0].average_net_pay or 0,
+                median_net=distribution[0].median_net_pay or 0,
             )
 
             sentry_logger.info(

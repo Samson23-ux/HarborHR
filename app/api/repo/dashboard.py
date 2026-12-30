@@ -71,6 +71,10 @@ def _get_headline_json(headline):
     }
 
 
+def _coalesce_sum(sum):
+    return func.coalesce(sum, 0)
+
+
 class DashboardRepository(BaseRepository[BaseModel, Base]):
     def _entity_to_model(self, entity):
         return super()._entity_to_model(entity)
@@ -123,17 +127,20 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
     def _headline_stats():
         return (
             func.count(Payslip.id).label("total_payslips"),
-            cast(func.sum(Payslip.gross), String).label("total_gross"),
-            cast(func.sum(Payslip.employee_pension), String).label(
+            cast(_coalesce_sum(func.sum(Payslip.gross)), String).label("total_gross"),
+            cast(_coalesce_sum(func.sum(Payslip.employee_pension)), String).label(
                 "total_employee_pension"
             ),
-            cast(func.sum(Payslip.employer_pension), String).label(
+            cast(_coalesce_sum(func.sum(Payslip.employer_pension)), String).label(
                 "total_employer_pension"
             ),
-            cast(func.sum(Payslip.monthly_paye), String).label("total_paye"),
-            cast(func.sum(Payslip.net_pay), String).label("total_net"),
+            cast(_coalesce_sum(func.sum(Payslip.monthly_paye)), String).label(
+                "total_paye"
+            ),
+            cast(_coalesce_sum(func.sum(Payslip.net_pay)), String).label("total_net"),
             cast(
-                func.sum(Payslip.employer_pension) + func.sum(Payslip.gross),
+                _coalesce_sum(func.sum(Payslip.employer_pension))
+                + _coalesce_sum(func.sum(Payslip.gross)),
                 String,
             ).label("employer_cost"),
         )
@@ -142,27 +149,28 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
     def _breakdown_stats():
         return (
             # prorated (paid) amounts; basic/housing/... hold the contractual rates
-            cast(func.sum(_prorated(PayslipSegment, "basic")), String).label("basic"),
-            cast(func.sum(_prorated(PayslipSegment, "housing")), String).label(
-                "housing"
-            ),
-            cast(func.sum(_prorated(PayslipSegment, "transport")), String).label(
-                "transport"
-            ),
-            cast(func.sum(_prorated(PayslipSegment, "other_allowance")), String).label(
-                "other_allowance"
-            ),
+            cast(
+                _coalesce_sum(func.sum(_prorated(PayslipSegment, "basic"))), String
+            ).label("basic"),
+            cast(
+                _coalesce_sum(func.sum(_prorated(PayslipSegment, "housing"))), String
+            ).label("housing"),
+            cast(
+                _coalesce_sum(func.sum(_prorated(PayslipSegment, "transport"))), String
+            ).label("transport"),
+            cast(
+                _coalesce_sum(func.sum(_prorated(PayslipSegment, "other_allowance"))),
+                String,
+            ).label("other_allowance"),
         )
 
     @staticmethod
     def _one_off_breakdown_stats():
         return (
-            cast(func.coalesce(func.sum(RunOneOffValue.bonus), 0), String).label(
-                "bonus"
+            cast(_coalesce_sum(func.sum(RunOneOffValue.bonus)), String).label("bonus"),
+            cast(_coalesce_sum(func.sum(RunOneOffValue.reimbursement)), String).label(
+                "reimbursement"
             ),
-            cast(
-                func.coalesce(func.sum(RunOneOffValue.reimbursement), 0), String
-            ).label("reimbursement"),
         )
 
     @staticmethod
@@ -388,7 +396,7 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
 
     def _adjustment_cost(self, run_id):
         adjustments = (
-            select(cast(func.coalesce(func.sum(Adjustment.amount), 0), String))
+            select(cast(_coalesce_sum(func.sum(Adjustment.amount)), String))
             .where(Adjustment.applied_in_run_id == run_id)
             .scalar_subquery()
         )
@@ -424,7 +432,7 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
         )
 
         res = await self.async_session.execute(stmt)
-        return res.all()
+        return res.scalars().all()
 
     def _trend_select(self, payslip_trend):
         return (
