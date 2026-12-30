@@ -3,7 +3,7 @@ from itertools import chain
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import Date, Numeric, String, cast, func, or_, select, text
+from sqlalchemy import Date, Numeric, String, and_, cast, func, or_, select, text
 from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 
 from app.api.models.adjustment import Adjustment
@@ -293,13 +293,10 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
             .select_from(series)
             .outerjoin(
                 EmploymentPeriod,
-                or_(start_date == month, end_date == month),
-            )
-            .where(
-                or_(
-                    EmploymentPeriod.organization_id.is_(None),
+                and_(
+                    or_(start_date == month, end_date == month),
                     EmploymentPeriod.organization_id == org_id,
-                )
+                ),
             )
             .cte("activity")
         )
@@ -311,12 +308,11 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
         active_employees = (
             select(month, last_day, end_date)
             .select_from(series)
-            .outerjoin(EmploymentPeriod, start_date <= last_day)
-            .where(
-                or_(
-                    EmploymentPeriod.organization_id.is_(None),
-                    EmploymentPeriod.organization_id == org_id,
-                )
+            .outerjoin(
+                EmploymentPeriod,
+                and_(
+                    start_date <= last_day, EmploymentPeriod.organization_id == org_id
+                ),
             )
             .cte("active_employees")
         )
@@ -463,14 +459,15 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
         payslip_trend = (
             select(month, PayrollRun.run_status, *PAYSLIP_SELECT)
             .select_from(series)
-            .outerjoin(PayrollRun, PayrollRun.period == month)
-            .outerjoin(Payslip, PayrollRun.id == Payslip.payroll_run_id)
-            .where(
-                or_(
-                    PayrollRun.organization_id.is_(None),
+            .outerjoin(
+                PayrollRun,
+                and_(
+                    PayrollRun.period == month,
                     PayrollRun.organization_id == org_id,
-                )
+                    PayrollRun.run_status != PayrollRunStatus.CANCELLED,
+                ),
             )
+            .outerjoin(Payslip, PayrollRun.id == Payslip.payroll_run_id)
             .cte("payslip_trend")
         )
 
