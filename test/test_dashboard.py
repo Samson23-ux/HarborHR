@@ -348,9 +348,10 @@ class TestDashboard:
         # only the approved run's two payslips
         distribution = data["net_pay_distribution"]
         assert sum(b["employee_count"] for b in distribution["pay_bands"]) == 2
-        # (433,933.33 + 278,000.00) / 2 = 355,966.665, rounded half even
+        # (433,933.33 + 278,000.00) / 2 = 355,966.665, rounded half even; with
+        # two payslips the median is the same average of the middle values
         assert Decimal(distribution["average_net"]) == Decimal("355966.66")
-        assert Decimal(distribution["median_net"]) == Decimal("355966.67")
+        assert Decimal(distribution["median_net"]) == Decimal("355966.66")
 
         assert data["employee_activity"][THIS_MONTH.isoformat()] == {
             "month": THIS_MONTH.isoformat(),

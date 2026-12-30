@@ -508,12 +508,24 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
             ).label("distribution"),
         ).scalar_subquery()
 
-    def _average_subquery(self, distribution_cte):
-        return select(func.avg(distribution_cte.c.net_pay)).scalar_subquery()
+    # the sum and count, divided and rounded in python, keep the average exact
+    def _total_net_pay_subquery(self, distribution_cte):
+        return select(func.sum(distribution_cte.c.net_pay)).scalar_subquery()
 
-    def _median_subquery(self, distribution_cte):
+    def _net_pay_count_subquery(self, distribution_cte):
+        return select(func.count(distribution_cte.c.id)).scalar_subquery()
+
+    # percentile_disc returns a real net pay, so numeric stays exact (cont works
+    # in floats); ascending gives the lower middle value, descending the upper,
+    # the same one for an odd count. The median is their average, in python
+    def _lower_median_subquery(self, distribution_cte):
         return select(
-            func.percentile_cont(0.5).within_group(distribution_cte.c.net_pay.desc())
+            func.percentile_disc(0.5).within_group(distribution_cte.c.net_pay.asc())
+        ).scalar_subquery()
+
+    def _upper_median_subquery(self, distribution_cte):
+        return select(
+            func.percentile_disc(0.5).within_group(distribution_cte.c.net_pay.desc())
         ).scalar_subquery()
 
     async def net_pay_distribution(self, org_id: UUID):
@@ -525,14 +537,18 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
             .cte("distribution_cte")
         )
 
-        median_net_pay = self._median_subquery(distribution_cte)
-        average_net_pay = self._average_subquery(distribution_cte)
+        lower_median_net_pay = self._lower_median_subquery(distribution_cte)
+        upper_median_net_pay = self._upper_median_subquery(distribution_cte)
+        total_net_pay = self._total_net_pay_subquery(distribution_cte)
+        net_pay_count = self._net_pay_count_subquery(distribution_cte)
         distribution = self._distribution_subquery(distribution_cte)
 
         res = await self.async_session.execute(
             select(
-                median_net_pay.label("median_net_pay"),
-                average_net_pay.label("average_net_pay"),
+                lower_median_net_pay.label("lower_median_net_pay"),
+                upper_median_net_pay.label("upper_median_net_pay"),
+                total_net_pay.label("total_net_pay"),
+                net_pay_count.label("net_pay_count"),
                 distribution.label("net_pay_distribution"),
             )
         )

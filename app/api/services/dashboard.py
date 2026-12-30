@@ -185,6 +185,22 @@ class DashBoardService:
                 for month in trend
             ]
 
+            # the repo returns exact numerics; divide and round here, the same
+            # way the app rounds all money (no payslips: both are 0)
+            net_pay_stats = distribution[0]
+            average_net = (
+                net_pay_stats.total_net_pay / net_pay_stats.net_pay_count
+                if net_pay_stats.net_pay_count
+                else Decimal("0.00")
+            )
+            # the lower and upper middle values are the same for an odd count
+            median_net = (
+                (net_pay_stats.lower_median_net_pay + net_pay_stats.upper_median_net_pay)
+                / 2
+                if net_pay_stats.net_pay_count
+                else Decimal("0.00")
+            )
+
             net_pay_distribution = NetPayDistribution(
                 pay_bands=[
                     NetPayBand.model_validate(band)
@@ -192,11 +208,10 @@ class DashBoardService:
                     # no payslips (e.g. a new org): every band, empty
                     for band in row.net_pay_distribution or EMPTY_NET_PAY_BANDS
                 ],
-                average_net=Decimal(distribution[0].average_net_pay or 0).quantize(
+                average_net=average_net.quantize(
                     Decimal(SETTINGS.ROUNDING_PLACES), rounding=SETTINGS.ROUNDING
                 ),
-                # percentile_cont interpolates at full precision; money is to the cent
-                median_net=Decimal(distribution[0].median_net_pay or 0).quantize(
+                median_net=median_net.quantize(
                     Decimal(SETTINGS.ROUNDING_PLACES), rounding=SETTINGS.ROUNDING
                 ),
             )
