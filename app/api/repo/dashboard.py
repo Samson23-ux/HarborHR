@@ -435,22 +435,32 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
         return res.scalars().all()
 
     def _trend_select(self, payslip_trend):
+        valid_run = payslip_trend.c.run_status.in_(
+            [PayrollRunStatus.APPROVED, PayrollRunStatus.PAID]
+        )
+
         return (
-            func.count(payslip_trend.c.id).label("total_payslips"),
-            func.coalesce(func.sum(payslip_trend.c.gross), 0).label("total_gross"),
-            func.coalesce(func.sum(payslip_trend.c.employee_pension), 0).label(
-                "total_employee_pension"
+            func.count(payslip_trend.c.id).filter(valid_run).label("total_payslips"),
+            _coalesce_sum(func.sum(payslip_trend.c.gross).filter(valid_run)).label(
+                "total_gross"
             ),
-            func.coalesce(func.sum(payslip_trend.c.employer_pension), 0).label(
-                "total_employer_pension"
+            _coalesce_sum(
+                func.sum(payslip_trend.c.employee_pension).filter(valid_run)
+            ).label("total_employee_pension"),
+            _coalesce_sum(
+                func.sum(payslip_trend.c.employer_pension).filter(valid_run)
+            ).label("total_employer_pension"),
+            _coalesce_sum(
+                func.sum(payslip_trend.c.monthly_paye).filter(valid_run)
+            ).label("total_paye"),
+            _coalesce_sum(func.sum(payslip_trend.c.net_pay).filter(valid_run)).label(
+                "total_net"
             ),
-            func.coalesce(func.sum(payslip_trend.c.monthly_paye), 0).label(
-                "total_paye"
-            ),
-            func.coalesce(func.sum(payslip_trend.c.net_pay), 0).label("total_net"),
             (
-                func.coalesce(func.sum(payslip_trend.c.employer_pension), 0)
-                + func.coalesce(func.sum(payslip_trend.c.gross), 0)
+                _coalesce_sum(
+                    func.sum(payslip_trend.c.employer_pension).filter(valid_run)
+                )
+                + _coalesce_sum(func.sum(payslip_trend.c.gross).filter(valid_run))
             ).label("employer_cost"),
         )
 
@@ -459,7 +469,7 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
         month = cast(series.c.month, Date).label("month")
 
         payslip_trend = (
-            select(month, *PAYSLIP_SELECT)
+            select(month, PayrollRun.run_status, *PAYSLIP_SELECT)
             .select_from(series)
             .outerjoin(PayrollRun, PayrollRun.period == month)
             .outerjoin(Payslip, PayrollRun.id == Payslip.payroll_run_id)
@@ -467,13 +477,7 @@ class DashboardRepository(BaseRepository[BaseModel, Base]):
                 or_(
                     PayrollRun.organization_id.is_(None),
                     PayrollRun.organization_id == org_id,
-                ),
-                or_(
-                    PayrollRun.run_status.is_(None),
-                    PayrollRun.run_status.in_(
-                        [PayrollRunStatus.APPROVED, PayrollRunStatus.PAID]
-                    ),
-                ),
+                )
             )
             .cte("payslip_trend")
         )
