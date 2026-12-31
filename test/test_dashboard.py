@@ -90,6 +90,14 @@ def _summary(*payslips: dict) -> dict:
     }
 
 
+def _prorated_pay(*paid: dict) -> dict:
+    """The run's prorated pay, as the worker stores it: summed per component"""
+    return {
+        component: str(sum(p[component] for p in paid))
+        for component in ("basic", "housing", "transport", "other_allowance")
+    }
+
+
 async def _add_run_to_db(
     session_maker: async_sessionmaker, user: dict, **overrides
 ) -> dict:
@@ -232,6 +240,7 @@ async def _arrange_finalised_run(session_maker: async_sessionmaker) -> tuple:
     async with session_maker() as session:
         stored = await session.get(PayrollRun, run["id"])
         stored.run_summary = _summary(ayo_slip, bisi_slip)
+        stored.prorated_pay = _prorated_pay(AYO_PAID, BISI_PAID)
         await session.commit()
 
     draft = await _add_run_to_db(
@@ -393,6 +402,7 @@ class TestDashboard:
         async with session_maker() as session:
             stored = await session.get(PayrollRun, earlier["id"])
             stored.run_summary = _summary(chidi_slip)
+            stored.prorated_pay = _prorated_pay(BISI_PAID)
             await session.commit()
 
         res = await async_client.get(
@@ -458,3 +468,67 @@ class TestDashboard:
         pay_bands = data["net_pay_distribution"]["pay_bands"]
         assert len(pay_bands) == len(EMPTY_NET_PAY_BANDS)
         assert all(band["employee_count"] == 0 for band in pay_bands)
+        # no run to break down: every component is zero
+        assert all(Decimal(v) == 0 for v in data["cost_breakdown"].values())
+        # a month with no employment periods still gets a row, counted as zero
+        assert all(
+            (a["joiners"], a["leavers"], a["active_at_month_end"]) == (0, 0, 0)
+            for a in data["employee_activity"].values()
+        )
+
+
+class TestEmployeeActivity:
+    async def _activity(
+        self, async_client: httpx.AsyncClient, user: dict, month: date
+    ) -> dict:
+        res = await async_client.get(
+            "/dashboard",
+            params=DASHBOARD_PARAMS,
+            headers=await _login_user(async_client, user),
+        )
+        assert res.status_code == 200
+        return res.json()["data"]["employee_activity"][month.isoformat()]
+
+    @pytest.mark.asyncio
+    async def test_leaver_on_the_last_day_is_active_at_month_end(
+        self, async_client: httpx.AsyncClient, session_maker, dashboard_service
+    ):
+        user = await _admin(session_maker)
+        employee = await add_employee_to_db(session_maker, user["organization_id"])
+        await add_employment_period_to_db(
+            session_maker,
+            employee,
+            LAST_MONTH + timedelta(days=9),
+            THIS_MONTH - timedelta(days=1),
+        )
+
+        assert await self._activity(async_client, user, LAST_MONTH) == {
+            "month": LAST_MONTH.isoformat(),
+            "joiners": 1,
+            "leavers": 1,
+            "active_at_month_end": 1,
+        }
+
+    @pytest.mark.asyncio
+    async def test_current_month_counts_as_of_today(
+        self, async_client: httpx.AsyncClient, session_maker, dashboard_service
+    ):
+        tomorrow = TODAY + timedelta(days=1)
+        if tomorrow.month != TODAY.month:
+            pytest.skip("needs a later day in the current month")
+
+        user = await _admin(session_maker)
+        # still employed today, leaving later this month
+        leaving = await add_employee_to_db(session_maker, user["organization_id"])
+        await add_employment_period_to_db(session_maker, leaving, THIS_MONTH, tomorrow)
+        # joins later this month: not active yet
+        starting = await add_employee_to_db(session_maker, user["organization_id"])
+        await add_employment_period_to_db(session_maker, starting, tomorrow)
+
+        # as of today: neither the start nor the leave has happened yet
+        assert await self._activity(async_client, user, THIS_MONTH) == {
+            "month": THIS_MONTH.isoformat(),
+            "joiners": 1,
+            "leavers": 0,
+            "active_at_month_end": 1,
+        }

@@ -40,6 +40,27 @@ EMPTY_NET_PAY_BANDS = [
     {"lower_bound": 900_000, "upper_bound": 999_999, "employee_count": 0},
 ]
 
+# a month (or org) without a finalised run has no summary
+EMPTY_RUN_SUMMARY = {
+    "total_payslips": 0,
+    "total_gross": "0.00",
+    "total_employee_pension": "0.00",
+    "total_employer_pension": "0.00",
+    "total_paye": "0.00",
+    "total_net": "0.00",
+}
+
+# an org without a finalised run has no cost breakdown row
+EMPTY_COST_BREAKDOWN = {
+    "basic": "0.00",
+    "housing": "0.00",
+    "transport": "0.00",
+    "other_allowance": "0.00",
+    "bonus": "0.00",
+    "reimbursement": "0.00",
+    "adjustments": "0.00",
+}
+
 
 class DashBoardService:
     """An AsyncSession can only run one query at a time, so each dashboard query
@@ -91,6 +112,16 @@ class DashBoardService:
             change=change, change_percent=change_percent.quantize(Decimal("0.01"))
         )
 
+    @staticmethod
+    def _summary_stats(run_summary: dict | None) -> dict:
+        # the stored summary has no employer cost: employer pension + gross
+        summary = run_summary or EMPTY_RUN_SUMMARY
+        return {
+            **summary,
+            "employer_cost": Decimal(summary["total_gross"])
+            + Decimal(summary["total_employer_pension"]),
+        }
+
     async def get_dashboard(
         self, curr_user: User | CachedUser, query_params: DashboardQueryParams
     ) -> DashboardResponse:
@@ -124,14 +155,16 @@ class DashBoardService:
                 )
                 raise ServerError() from errors[0]
 
-            headline_json, pending_work_json, employee_activity_json = totals[0]
-            headline = Headline.model_validate(headline_json[0])
-            pending_work = PendingWork.model_validate(pending_work_json[0])
+            # one row per month; the headline and pending work repeat on every
+            # row, so read them from the first
+            headline = Headline.model_validate(
+                self._summary_stats(totals[0]["headline"])
+            )
+            pending_work = PendingWork.model_validate(totals[0])
 
-            # each entry carries its month
             employee_activity = {
-                activity["month"]: EmployeeActivity.model_validate(activity)
-                for activity in employee_activity_json
+                month["month"]: EmployeeActivity.model_validate(month)
+                for month in totals
             }
 
             # latest finalised run's summary first, then the one before it;
@@ -168,19 +201,19 @@ class DashBoardService:
                 ),
             )
 
-            payslip_cost, one_off_cost, adjustment_cost = cost_breakdown[0]
             cost = CostBreakdown(
-                **payslip_cost[0],
-                **one_off_cost[0],
-                **adjustment_cost[0],
+                **(cost_breakdown[0] if cost_breakdown else EMPTY_COST_BREAKDOWN),
                 # the breakdown and the headline both cover the latest finalised run
                 employer_pension=headline.total_employer_pension,
             )
 
-            # a month with no finalised run has no payslips
             payroll_trend = [
                 PayrollTrendPerMonth.model_validate(
-                    {**month._mapping, "has_run": month.total_payslips > 0}
+                    {
+                        **self._summary_stats(month.run_summary),
+                        "month": month.month,
+                        "has_run": month.run_summary is not None,
+                    }
                 )
                 for month in trend
             ]
@@ -195,7 +228,10 @@ class DashBoardService:
             )
             # the lower and upper middle values are the same for an odd count
             median_net = (
-                (net_pay_stats.lower_median_net_pay + net_pay_stats.upper_median_net_pay)
+                (
+                    net_pay_stats.lower_median_net_pay
+                    + net_pay_stats.upper_median_net_pay
+                )
                 / 2
                 if net_pay_stats.net_pay_count
                 else Decimal("0.00")
