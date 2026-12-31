@@ -40,7 +40,7 @@ async_engine: AsyncEngine = create_async_engine(
         },
         "statement_cache_size": 0,
     },
-    pool_size=10,
+    pool_size=20,
     max_overflow=5,
     pool_timeout=10.0,
     pool_pre_ping=True,
