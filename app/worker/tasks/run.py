@@ -171,9 +171,7 @@ def recover_run(self):
             # each run is locked and updated under its own org, one transaction
             # per run so a commit never releases another run's lock
             run_repo.set_org_id_sync(candidate.organization_id)
-            run = run_repo.lock_calculating_run(
-                candidate.id, candidate.organization_id
-            )
+            run = run_repo.lock_calculating_run(candidate.id, candidate.organization_id)
 
             if run:
                 run.last_enqueued_at = now

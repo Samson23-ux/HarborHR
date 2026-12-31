@@ -203,7 +203,9 @@ class PayslipService:
         if payslip.other_deduction:
             line_items.append(
                 cls._line_item(
-                    "other_deduction", LineItemCategory.DEDUCTION, payslip.other_deduction
+                    "other_deduction",
+                    LineItemCategory.DEDUCTION,
+                    payslip.other_deduction,
                 )
             )
 
