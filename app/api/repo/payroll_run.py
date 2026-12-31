@@ -11,7 +11,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.api.models.adjustment import Adjustment
 from app.api.models.payroll_run import PayrollRun, RunOneOffValue
-from app.api.models.payslip import Payslip
 from app.api.models.statutory_rules import StatutoryRule
 from app.api.repo.adjustment import API_ADJUSTMENT_JSON, task_adjustment_json
 from app.api.repo.base import BaseRepository
@@ -41,7 +40,6 @@ API_RUN_ONE_OFF_JSON = {
 
 TASK_RUN_ONE_OFF_JSON = {
     "bonus": cast(RunOneOffValue.bonus, String),
-    "employer_pension": cast(Payslip.employer_pension, String),
     "reimbursement": cast(RunOneOffValue.reimbursement, String),
 }
 
