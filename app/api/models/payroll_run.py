@@ -46,6 +46,8 @@ class PayrollRun(Base):
         ),
     )
     run_summary: Mapped[dict | None] = mapped_column(JSONB)
+    # the segments' prorated pay summed per component when the run is calculated
+    prorated_pay: Mapped[dict | None] = mapped_column(JSONB)
     run_status: Mapped[PayrollRunStatus] = mapped_column(
         Enum(PayrollRunStatus, values_callable=lambda e: [m.value for m in e]),
         default=PayrollRunStatus.DRAFT,
@@ -76,7 +78,7 @@ class PayrollRun(Base):
             postgresql_where=(run_status != PayrollRunStatus.CANCELLED),
         ),
         Index("idx_payroll_run_id_org_id", "organization_id", "id"),
-        Index("idx_payroll_run_status_org_id", "run_status", "organization_id"),
+        Index("idx_payroll_run_status_org_id", "run_status", "organization_id", "period"),
         Index("idx_payroll_run_statutory_rule", "statutory_rule_id"),
     )
 

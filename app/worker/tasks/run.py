@@ -96,6 +96,7 @@ def calculate_run(self, run_id: str, org_id: str):
                 current_values={
                     "computation_status": current_state.value,
                     "run_summary": run.run_summary,
+                    "prorated_pay": run.prorated_pay,
                     "started_at": run.started_at.isoformat()
                     if run.started_at
                     else None,

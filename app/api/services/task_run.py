@@ -53,6 +53,13 @@ class TaskRunService:
         self._total_paye = Decimal("0.00")
         self._total_deductions = Decimal("0.00")
         self._total_net = Decimal("0.00")
+        # every segment's prorated pay, summed per component for the run
+        self._total_prorated_pay = {
+            "basic": Decimal("0.00"),
+            "housing": Decimal("0.00"),
+            "transport": Decimal("0.00"),
+            "other_allowance": Decimal("0.00"),
+        }
 
     def get_employment_periods(
         self, run_period: date, periods: list[EmploymentPeriod]
@@ -377,6 +384,11 @@ class TaskRunService:
                 ),
             }
 
+        # the same prorated values the segment's gross is built from
+        prorated_pay = pay_calculation._prorate(days_paid, calendar_days)
+        for component, value in prorated_pay.items():
+            self._total_prorated_pay[component] += value
+
         segment = self._payslip_segment_payload(
             pay_id,
             slip_id,
@@ -388,8 +400,7 @@ class TaskRunService:
             components["pensionable_pay"],
             components["relief_without_one_off"],
             pay_calculation,
-            # the same prorated values the segment's gross is built from
-            pay_calculation._prorate(days_paid, calendar_days),
+            prorated_pay,
             components["annual_tax_without_one_off"],
             components["annual_gross_without_one_off"],
             components["annual_taxable_without_one_off"],
@@ -426,6 +437,7 @@ class TaskRunService:
                 previous_run_values = {
                     "computation_status": previous_state.value,
                     "run_summary": getattr(run, "run_summary", None),
+                    "prorated_pay": getattr(run, "prorated_pay", None),
                     "started_at": run.started_at.isoformat()
                     if run.started_at
                     else None,
@@ -546,6 +558,12 @@ class TaskRunService:
                     total_net=self._total_net,
                     skipped_employees=self._skipped_employees,
                 ).model_dump(mode="json")
+                # replaced, never added to, so a recalculation matches its segments;
+                # strings like run_summary so jsonb never turns them into floats
+                run.prorated_pay = {
+                    component: str(total)
+                    for component, total in self._total_prorated_pay.items()
+                }
 
                 # a recalculation replaces the previous results in this transaction
                 payslip_service.delete_run_payslips(self._run_id, self._org_id)

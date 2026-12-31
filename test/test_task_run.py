@@ -521,6 +521,35 @@ class TestCalculateRun:
             str(raised.id),
         ]
 
+    def test_run_prorated_pay_sums_every_segment(self, service: TaskRunService):
+        """The run's prorated pay is its segments' summed per component, so an
+        employee split by a mid-month raise counts with both segments"""
+        joined = _pay(date(2026, 7, 1), version=1)
+        raised = _pay(date(2026, 7, 16), version=2, basic=Decimal("360000.00"))
+        service.calculate_run(
+            uuid7(),
+            {
+                joined.version: {"pay": joined, "days_paid": 15},
+                raised.version: {"pay": raised, "days_paid": 16},
+            },
+            _statutory_rule(),
+            31,
+        )
+        other = _pay(date(2025, 1, 1))
+        service.calculate_run(
+            uuid7(), {other.version: {"pay": other, "days_paid": 31}}, _statutory_rule(), 31
+        )
+
+        assert len(service._segments) == 3
+        for component, total in service._total_prorated_pay.items():
+            assert total == sum(
+                _money(s["prorated_pay"][component]) for s in service._segments
+            )
+        # and the components add up to the payslips' gross
+        assert sum(service._total_prorated_pay.values()) == sum(
+            _money(s["gross"]) for s in service._segments
+        )
+
     def test_reimbursement_and_other_deduction_affect_net_only(
         self, service: TaskRunService
     ):
