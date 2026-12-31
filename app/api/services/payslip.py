@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from decimal import Decimal
 from uuid import UUID
 
 import sentry_sdk
@@ -8,13 +9,39 @@ from app.api.models.payslip import Payslip
 from app.api.models.user import User
 from app.api.repo.payslip import PayslipRepository, PayslipSegmentRepository
 from app.api.schemas.payslip import (
+    PayslipLineItem,
     PayslipListQuery,
     PayslipResponse,
     PayslipResponseWithSegment,
     PayslipSegmentResponse,
 )
 from app.api.schemas.user import CachedUser
+from app.core.config import get_settings
+from app.core.enum import AdjustmentType, LineItemCategory
 from app.core.exceptions import InvalidCursorError, NotFoundError, ServerError
+
+SETTINGS = get_settings()
+
+GROSS_COMPONENTS = ("basic", "housing", "transport", "other_allowance")
+
+LINE_ITEM_LABELS = {
+    "basic": "Basic",
+    "housing": "Housing",
+    "transport": "Transport",
+    "other_allowance": "Other allowance",
+    "bonus": "Bonus",
+    "reimbursement": "Reimbursement",
+    "basic_adjustment": "Basic adjustment",
+    "housing_adjustment": "Housing adjustment",
+    "transport_adjustment": "Transport adjustment",
+    "other_allowance_adjustment": "Other allowance adjustment",
+    "bonus_adjustment": "Bonus adjustment",
+    "reimbursement_adjustment": "Reimbursement adjustment",
+    "employee_pension": "Employee pension",
+    "paye": "PAYE",
+    "other_deduction": "Other deduction",
+    "employer_pension": "Employer pension",
+}
 
 
 class PayslipService:
@@ -114,13 +141,92 @@ class PayslipService:
             raise ServerError() from exc
 
     @staticmethod
-    def _to_response_with_segment(payslip: Payslip) -> PayslipResponseWithSegment:
+    def _line_item(code: str, category: LineItemCategory, amount) -> PayslipLineItem:
+        return PayslipLineItem(
+            code=code,
+            label=LINE_ITEM_LABELS[code],
+            category=category,
+            amount=Decimal(amount).quantize(
+                Decimal(SETTINGS.ROUNDING_PLACES), rounding=SETTINGS.ROUNDING
+            ),
+        )
+
+    @classmethod
+    def _line_items(cls, payslip: Payslip) -> list[PayslipLineItem]:
+        """Built from what the payslip stored when it was calculated, so the items
+        reproduce it exactly: no calculation is repeated here"""
+        line_items = []
+
+        # the prorated (paid) pay, before adjustments, across the payslip's segments
+        for component in GROSS_COMPONENTS:
+            paid = sum(
+                Decimal((segment.prorated_pay or {}).get(component, "0.00"))
+                for segment in payslip.segments or []
+            )
+            line_items.append(cls._line_item(component, LineItemCategory.EARNING, paid))
+
+        if payslip.bonus:
+            line_items.append(
+                cls._line_item("bonus", LineItemCategory.EARNING, payslip.bonus)
+            )
+
+        # each adjustment on its own line; a decrement is a negative earning
+        for adjustment in payslip.adjustments or []:
+            amount = Decimal(adjustment["amount"])
+            if adjustment["adjustment_type"] == AdjustmentType.DECREMENT:
+                amount = -amount
+
+            line_items.append(
+                cls._line_item(
+                    f"{adjustment['component_type']}_adjustment",
+                    LineItemCategory.EARNING,
+                    amount,
+                )
+            )
+
+        # not taxable, added after tax
+        if payslip.reimbursement:
+            line_items.append(
+                cls._line_item(
+                    "reimbursement", LineItemCategory.EARNING, payslip.reimbursement
+                )
+            )
+
+        line_items.append(
+            cls._line_item(
+                "employee_pension", LineItemCategory.DEDUCTION, payslip.employee_pension
+            )
+        )
+        line_items.append(
+            cls._line_item("paye", LineItemCategory.DEDUCTION, payslip.monthly_paye)
+        )
+        if payslip.other_deduction:
+            line_items.append(
+                cls._line_item(
+                    "other_deduction", LineItemCategory.DEDUCTION, payslip.other_deduction
+                )
+            )
+
+        # paid by the employer on top of gross, never deducted
+        line_items.append(
+            cls._line_item(
+                "employer_pension",
+                LineItemCategory.EMPLOYER_CONTRIBUTION,
+                payslip.employer_pension,
+            )
+        )
+
+        return line_items
+
+    @classmethod
+    def _to_response_with_segment(cls, payslip: Payslip) -> PayslipResponseWithSegment:
         return PayslipResponseWithSegment(
             **PayslipResponse.model_validate(payslip).model_dump(mode="json"),
             segments=[
                 PayslipSegmentResponse.model_validate(segment)
                 for segment in payslip.segments or []
             ],
+            line_items=cls._line_items(payslip),
         )
 
     def create_payslips(self, slips: list[dict]):

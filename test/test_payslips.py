@@ -74,6 +74,7 @@ async def _add_payslip_to_db(
     pay: dict | None = None,
     *,
     segments: int = 0,
+    **overrides,
 ) -> tuple[dict, list[dict]]:
     payslip = {
         "id": uuid7(),
@@ -87,6 +88,7 @@ async def _add_payslip_to_db(
         "monthly_paye": Decimal("100.00"),
         "net_pay": Decimal("962.00"),
     }
+    payslip.update(overrides)
 
     segment_rows = []
     for segment_num in range(1, segments + 1):
@@ -102,6 +104,12 @@ async def _add_payslip_to_db(
                 "housing": Decimal("100.00"),
                 "transport": Decimal("50.00"),
                 "other_allowance": Decimal("0.00"),
+                "prorated_pay": {
+                    "basic": "1000.00",
+                    "housing": "100.00",
+                    "transport": "50.00",
+                    "other_allowance": "0.00",
+                },
                 "gross": Decimal("1150.00"),
                 "pensionable_pay": Decimal("1100.00"),
                 "annual_gross": Decimal("13800.00"),
@@ -312,6 +320,71 @@ class TestGetOwnPayslip:
         data = res.json()["data"]
         assert data["id"] == str(payslip["id"])
         assert [s["segment_num"] for s in data["segments"]] == [1, 2]
+
+    @pytest.mark.asyncio
+    async def test_get_returns_line_items_that_reconcile(
+        self,
+        async_client: httpx.AsyncClient,
+        session_maker: async_sessionmaker,
+    ):
+        """Every category, adjustments on their own lines; the items add up to the
+        stored gross and net without the client calculating anything"""
+        user, employee, run, pay = await _arrange(session_maker)
+        # 1,150 paid + 50 basic increment - 20 housing decrement + 200 bonus
+        payslip, _ = await _add_payslip_to_db(
+            session_maker,
+            run,
+            employee,
+            pay,
+            segments=1,
+            gross=Decimal("1380.00"),
+            bonus=Decimal("200.00"),
+            reimbursement=Decimal("100.00"),
+            other_deduction=Decimal("10.00"),
+            adjustments_total=Decimal("60.00"),
+            adjustments=[
+                {"component_type": "basic", "adjustment_type": "increment", "amount": "50.00"},
+                {"component_type": "housing", "adjustment_type": "decrement", "amount": "20.00"},
+                {"component_type": "reimbursement", "adjustment_type": "increment", "amount": "30.00"},
+            ],
+            # 1,380 + 100 + 30 reimbursed - 88 pension - 100 PAYE - 10 other
+            net_pay=Decimal("1312.00"),
+        )
+
+        res = await async_client.get(
+            f"/payslips/{payslip['id']}",
+            headers=await _login_user(async_client, user),
+        )
+
+        assert res.status_code == 200
+        items = res.json()["data"]["line_items"]
+        assert [(i["code"], i["category"], i["amount"]) for i in items] == [
+            ("basic", "earning", "1000.00"),
+            ("housing", "earning", "100.00"),
+            ("transport", "earning", "50.00"),
+            ("other_allowance", "earning", "0.00"),
+            ("bonus", "earning", "200.00"),
+            ("basic_adjustment", "earning", "50.00"),
+            ("housing_adjustment", "earning", "-20.00"),
+            ("reimbursement_adjustment", "earning", "30.00"),
+            ("reimbursement", "earning", "100.00"),
+            ("employee_pension", "deduction", "88.00"),
+            ("paye", "deduction", "100.00"),
+            ("other_deduction", "deduction", "10.00"),
+            ("employer_pension", "employer_contribution", "110.00"),
+        ]
+        assert items[0]["label"] == "Basic" and items[10]["label"] == "PAYE"
+
+        def total(category, exclude=()):
+            return sum(
+                Decimal(i["amount"])
+                for i in items
+                if i["category"] == category and i["code"] not in exclude
+            )
+
+        reimbursed = ("reimbursement", "reimbursement_adjustment")
+        assert total("earning", exclude=reimbursed) == Decimal("1380.00")
+        assert total("earning") - total("deduction") == Decimal("1312.00")
 
     @pytest.mark.asyncio
     async def test_get_hides_payslip_from_non_final_run(

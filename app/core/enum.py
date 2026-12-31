@@ -85,6 +85,12 @@ class AdjustmentType(StrEnum):
     DECREMENT = "decrement"
 
 
+class LineItemCategory(StrEnum):
+    EARNING = "earning"
+    DEDUCTION = "deduction"
+    EMPLOYER_CONTRIBUTION = "employer_contribution"
+
+
 class EventType(StrEnum):
     RUN_FAILED = "run_failed"
     RUN_COMPLETED = "run_completed"

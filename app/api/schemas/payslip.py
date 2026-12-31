@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from app.api.schemas.pagination import ListQuery
+from app.core.enum import LineItemCategory
 
 SORT_FIELDS = Literal["created_at", "-created_at", "updated_at", "-updated_at"]
 
@@ -76,5 +77,16 @@ class PayslipSegmentResponse(PayslipSegmentBase):
     created_at: datetime
 
 
+class PayslipLineItem(BaseModel):
+    """One line of a payslip, ready to display: earnings add up to gross (plus
+    reimbursements), and earnings minus deductions is the net pay"""
+
+    code: str
+    label: str
+    category: LineItemCategory
+    amount: Decimal
+
+
 class PayslipResponseWithSegment(PayslipResponse):
     segments: list[PayslipSegmentResponse] | list
+    line_items: list[PayslipLineItem] = []
