@@ -119,9 +119,9 @@ def _get_test_token(payload: dict, key: str, alg: str | None = None) -> str:
 
 def _get_invalid_test_token(header: dict, payload: dict) -> str:
     return (
-        base64.urlsafe_b64encode(json.dumps(header).encode(), padded=False).decode()
+        base64.urlsafe_b64encode(json.dumps(header).encode()).rstrip(b"=").decode()
         + "."
-        + base64.urlsafe_b64encode(json.dumps(payload).encode(), padded=False).decode()
+        + base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=").decode()
         + "."
     )
 
@@ -500,13 +500,15 @@ class TestAuthToken:
         decoded_token = original_token.split(".")
 
         claims = json.loads(
-            base64.urlsafe_b64decode(decoded_token[1], padded=False).decode()
+            base64.urlsafe_b64decode(
+                decoded_token[1] + "=" * (-len(decoded_token[1]) % 4)
+            ).decode()
         )
         claims["sub"] = str(uuid4())
 
-        decoded_token[1] = base64.urlsafe_b64encode(
-            json.dumps(claims).encode(), padded=False
-        ).decode()
+        decoded_token[1] = (
+            base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+        )
         token = decoded_token[0] + "." + decoded_token[1] + "." + decoded_token[2]
 
         res: httpx.Response = await async_client.get(

@@ -117,7 +117,10 @@ class BaseRepository[Entity: BaseModel, SqlAlchemyModel: Base](ABC):
 
     async def encode_cursor(self, payload: dict) -> str:
         payload_string: str = json.dumps(payload)
-        return base64.urlsafe_b64encode(payload_string.encode(), padded=False).decode()
+        # unpadded: cursors travel in query strings
+        return (
+            base64.urlsafe_b64encode(payload_string.encode()).rstrip(b"=").decode()
+        )
 
     @staticmethod
     def _sort_type_of(python_type: type | None) -> str:
@@ -147,7 +150,10 @@ class BaseRepository[Entity: BaseModel, SqlAlchemyModel: Base](ABC):
             return
 
         try:
-            cursor_string = base64.urlsafe_b64decode(cursor_string, padded=False)
+            # cursors are sent without padding; restore it before decoding
+            cursor_string = base64.urlsafe_b64decode(
+                cursor_string + "=" * (-len(cursor_string) % 4)
+            )
             cursor_payload = json.loads(cursor_string)
 
             if cursor_payload["sort_field"] not in sort_fields:
