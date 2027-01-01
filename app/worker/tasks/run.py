@@ -24,7 +24,9 @@ from app.worker.tasks.log import log_event
 SETTINGS = get_settings()
 
 
-@celery_app.task(base=BaseTaskWithFailure, bind=True, time_limit=120)
+@celery_app.task(
+    base=BaseTaskWithFailure, bind=True, time_limit=120, soft_time_limit=100
+)
 def calculate_run(self, run_id: str, org_id: str):
     redis = get_redis_client()
     redis_repo = RedisRepository(sync_redis=redis)
