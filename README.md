@@ -1,6 +1,6 @@
 # HarborHR Payroll
 
-![Python](https://img.shields.io/badge/python-3.15-3776AB?logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/python-3.14-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)
 ![Celery](https://img.shields.io/badge/Celery-5.6-37814A?logo=celery&logoColor=white)
@@ -215,7 +215,7 @@ test/                    pytest suite, one module per area
 
 ## Running it locally
 
-**Prerequisites:** Docker Desktop (give it at least 4 GB of memory), [uv](https://docs.astral.sh/uv/), and Python 3.15 for running the tests.
+**Prerequisites:** Docker Desktop (give it at least 4 GB of memory), [uv](https://docs.astral.sh/uv/), and Python 3.14 for running the tests.
 
 1. **Create `.env`** from the example, and replace every `change-me`:
 

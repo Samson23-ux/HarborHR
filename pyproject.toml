@@ -3,7 +3,7 @@ name = "harborhr"
 version = "0.1.0"
 description = "A payroll engine built for Nigerian SMEs"
 readme = "README.md"
-requires-python = ">=3.15"
+requires-python = ">=3.14"
 dependencies = [
     "alembic",
     "asyncpg",
