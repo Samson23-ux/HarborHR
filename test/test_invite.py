@@ -17,7 +17,7 @@ from test.conftest import (
     add_user,
 )
 
-EMAIL_PATCH = "app.api.services.email.send_email.apply_async"
+EMAIL_PATCH = "app.worker.tasks.email.send_email.apply_async"
 
 
 async def _get_invite(session_maker: async_sessionmaker, invite_id) -> Invite | None:

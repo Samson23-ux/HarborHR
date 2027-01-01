@@ -19,7 +19,6 @@ from app.api.services.task_run import TaskRunService
 from app.core.enum import AppLog, ComputationStatus, EmailStatus, EventType
 from app.worker.celery_app import celery_app
 from app.worker.db import get_db_session, get_redis_client
-lazy from app.worker.tasks.log import log_event
 
 
 class BaseTaskWithFailure(celery_app.Task):
@@ -74,6 +73,9 @@ class BaseTaskWithFailure(celery_app.Task):
             session.close()
 
     def mark_run_as_failed(self, kwargs):
+        # tasks.log imports this base class; importing it here avoids the cycle
+        from app.worker.tasks.log import log_event
+
         redis = get_redis_client()
         session: Session = get_db_session()
 

@@ -10,26 +10,38 @@ from app.core.config import get_settings
 from app.core.enum import AppLog
 from app.core.exceptions import MaxRetriesError
 from app.worker import BaseTaskWithFailure, celery_app, get_db_session, get_redis_client
-lazy from app.api.services.log import (
-    AdjustmentLogService,
-    EmployeeLogService,
-    RunStateLogService,
-    RunValueLogService,
-)
 
 SETTINGS = get_settings()
 
 
-LOG_EVENT = {
-    AppLog.EMPLOYEE_LOG: (EmployeeLogService, EmployeeLogRepository, "employee_log"),
-    AppLog.ADJUSTMENT_LOG: (
+def _log_event_handler(event: AppLog) -> tuple:
+    """The service, repository and method for a log event; the services import
+    this module's task, so they are imported here rather than at the top"""
+    from app.api.services.log import (
         AdjustmentLogService,
-        AdjustmentLogRepository,
-        "adjustment_log",
-    ),
-    AppLog.RUN_STATE_LOG: (RunStateLogService, RunStateLogRepository, "run_state_log"),
-    AppLog.RUN_VALUE_LOG: (RunValueLogService, RunValueLogRepository, "run_value_log"),
-}
+        EmployeeLogService,
+        RunStateLogService,
+        RunValueLogService,
+    )
+
+    return {
+        AppLog.EMPLOYEE_LOG: (EmployeeLogService, EmployeeLogRepository, "employee_log"),
+        AppLog.ADJUSTMENT_LOG: (
+            AdjustmentLogService,
+            AdjustmentLogRepository,
+            "adjustment_log",
+        ),
+        AppLog.RUN_STATE_LOG: (
+            RunStateLogService,
+            RunStateLogRepository,
+            "run_state_log",
+        ),
+        AppLog.RUN_VALUE_LOG: (
+            RunValueLogService,
+            RunValueLogRepository,
+            "run_value_log",
+        ),
+    }[event]
 
 
 @celery_app.task(base=BaseTaskWithFailure, bind=True)
@@ -43,7 +55,7 @@ def log_event(self, payload: dict):
         key: str = f"idempotency:log:{self.request.id}"
 
         if not redis_repo.get_key_sync(key):
-            service, repo, attr = LOG_EVENT[payload["event"]]
+            service, repo, attr = _log_event_handler(payload["event"])
             func = getattr(service(repo=repo(sync_session=session)), attr)
 
             func(payload["data"])

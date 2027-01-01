@@ -1,3 +1,4 @@
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import sentry_sdk
@@ -22,7 +23,10 @@ from app.core.exceptions import (
     ServerError,
 )
 from app.worker.tasks.log import log_event
-lazy from app.api.services.employee import EmployeeService
+
+if TYPE_CHECKING:
+    # only in annotations; a runtime import would be circular
+    from app.api.services.employee import EmployeeService
 
 
 class EmploymentPeriodService:

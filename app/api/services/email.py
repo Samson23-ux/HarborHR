@@ -8,7 +8,6 @@ from app.api.models.email import Email
 from app.api.repo.email import EmailRepository
 from app.api.schemas.email import EmailInDB
 from app.core.exceptions import ServerError
-lazy from app.worker.tasks.email import send_email
 
 
 class EmailService:
@@ -37,7 +36,10 @@ class EmailService:
             raise ServerError() from exc
 
     async def send_email(self, payload: dict):
-        send_email.apply_async(priority=5, kwargs=payload)
+        # the task module imports this service; importing it here avoids the cycle
+        from app.worker.tasks.email import send_email as send_email_task
+
+        send_email_task.apply_async(priority=5, kwargs=payload)
 
     def get_processed_email(self, email_id: UUID) -> Email | None:
         email: Email | None = self._email_repo.get_sync_record(id=email_id)

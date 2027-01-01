@@ -2,6 +2,7 @@ from calendar import monthrange
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid7
 
 import sentry_sdk
@@ -19,7 +20,10 @@ from app.api.services.pay_calculation import PayCalculation
 from app.api.services.payslip import PayslipSegmentService, PayslipService
 from app.core.config import get_settings
 from app.core.enum import ComputationStatus, PayrollRunStatus
-lazy from app.api.services.employee import EmployeeService
+
+if TYPE_CHECKING:
+    # only in annotations; a runtime import would be circular
+    from app.api.services.employee import EmployeeService
 
 SETTINGS = get_settings()
 

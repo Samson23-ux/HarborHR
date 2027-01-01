@@ -29,9 +29,9 @@ from app.core.exceptions import (
     ServerError,
 )
 from app.worker.tasks.log import log_event
-lazy from app.api.services.employee import EmployeeService
 
 if TYPE_CHECKING:
+    from app.api.services.employee import EmployeeService
     from app.api.services.payroll_run import PayrollRunService
 
 
