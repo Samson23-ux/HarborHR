@@ -14,8 +14,6 @@ Built with **FastAPI**, **SQLAlchemy 2 (async)**, **PostgreSQL with row-level se
 
 > Money is exact to the kobo. Approved runs are never edited. One organization can never see another's data.
 
-**Live API:** <https://harborhr.onrender.com> · **Swagger docs:** <https://harborhr.onrender.com/docs> · every route is under `/api/v1`. It runs on a free instance, so the first request after a quiet period can take a while as the service wakes up.
-
 ---
 
 ## Contents
@@ -182,7 +180,7 @@ RLS covers the tenant tables: employees, employment periods, pay, runs, particip
 ## Observability
 
 - **Request IDs:** every response has an `X-Request-Id` header, and every error body includes the same `request_id`. Someone reporting a problem can quote one ID that matches the server's records.
-- **Sentry in the API and the worker:** errors, traces and profiles, plus structured logs through `sentry_sdk.logger`. Log lines carry named fields, such as the run ID and `details={"org_id": …}`, rather than formatted strings, so they can be searched by organization or run. The sample rates are set to 100%, which suits development. Production would lower them.
+- **Sentry in the API and the worker:** errors, traces and profiles, plus structured logs through `sentry_sdk.logger`. Log lines carry named fields, such as the run ID and `details={"org_id": …}`, rather than formatted strings, so they can be searched by organization or run. In the API, production samples 10% of traces with profiling off; development samples everything. The worker still samples everything in every environment.
 - **Calculation duration per run:** `started_at` and `ended_at` on every run. The performance numbers below were measured from these.
 - **Audit trail:** `run_state_log` records every state change, and `run_value_log` records the values before and after each change, for example the run summary and the stored prorated pay. Both are written by a Celery task and can't be edited through the API.
 - **Skipped employees:** an employee left out of a run, for example one with no pay record covering the month, is logged with the reason and listed in the run summary.
@@ -305,8 +303,6 @@ Two correctness bugs came to light along the way:
 ---
 
 ## API overview
-
-The deployed API is at <https://harborhr.onrender.com/api/v1>, and its Swagger docs are at <https://harborhr.onrender.com/docs>.
 
 All responses use one shape: `{"message": …, "data": …}`. Errors use `{"error": {"code": …, "message": …}}`, with a stable machine-readable `code`. Lists use cursor pagination. Dates are ISO 8601, timestamps are UTC, and pay periods are calculated in **Africa/Lagos** time.
 
