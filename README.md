@@ -14,6 +14,8 @@ Built with **FastAPI**, **SQLAlchemy 2 (async)**, **PostgreSQL with row-level se
 
 > Money is exact to the kobo. Approved runs are never edited. One organization can never see another's data.
 
+**Live API:** <https://harborhr.onrender.com> · **Swagger docs:** <https://harborhr.onrender.com/docs> · every route is under `/api/v1`. It runs on a free instance, so the first request after a quiet period can take a while as the service wakes up.
+
 ---
 
 ## Contents
@@ -303,6 +305,8 @@ Two correctness bugs came to light along the way:
 ---
 
 ## API overview
+
+The deployed API is at <https://harborhr.onrender.com/api/v1>, and its Swagger docs are at <https://harborhr.onrender.com/docs>.
 
 All responses use one shape: `{"message": …, "data": …}`. Errors use `{"error": {"code": …, "message": …}}`, with a stable machine-readable `code`. Lists use cursor pagination. Dates are ISO 8601, timestamps are UTC, and pay periods are calculated in **Africa/Lagos** time.
 
