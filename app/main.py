@@ -17,8 +17,8 @@ SETTINGS = get_settings()
 sentry_sdk.init(
     dsn=SETTINGS.SENTRY_SDK_DSN,
     enable_logs=True,
-    traces_sample_rate=1.0,
-    profiles_sample_rate=1.0,
+    traces_sample_rate=0.1 if SETTINGS.ENVIRONMENT == "production" else 1.0,
+    profiles_sample_rate=0 if SETTINGS.ENVIRONMENT == "production" else 1.0,
     profile_lifecycle="trace",
 )
 
